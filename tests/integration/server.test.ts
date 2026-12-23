@@ -391,7 +391,13 @@ describe("MCP server", () => {
       if (request.url === `${API}/anynode/get`) loads += 1;
       return undefined;
     });
-    const result = payload<{ truncated: boolean; files: unknown[] }>(
+    const result = payload<{
+      truncated: boolean;
+      files: { truncatedBy?: string; layers?: unknown[] }[];
+      skippedFiles: number;
+      truncatedFiles: number;
+      budgetExhaustedBy?: string;
+    }>(
       await client.callTool({
         name: "moonvy_get_folder_layers",
         arguments: { url: "https://moonvy.com/project/p/d", maxTotalNodes: 1, concurrency: 1 },
@@ -400,6 +406,12 @@ describe("MCP server", () => {
     expect(loads).toBe(1);
     expect(result.truncated).toBe(true);
     expect(result.files).toHaveLength(3);
+    expect(result).toMatchObject({
+      skippedFiles: 2,
+      truncatedFiles: 3,
+      budgetExhaustedBy: "maxTotalNodes",
+    });
+    expect(result.files.slice(1).every((file) => file.truncatedBy === "maxTotalNodes")).toBe(true);
     await client.close();
   });
 

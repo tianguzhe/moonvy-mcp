@@ -86,6 +86,7 @@ tool_timeout_sec = 180
 6. 复用组件：给 `moonvy_get_ui_spec` / `moonvy_get_tree` 传 `workspaceDir`，按 `.moonvy-mcp/components.json` 返回 `codeComponents`，见下文。
 7. 设计稿更新：实现完成后调用 `moonvy_diff_design` 保存基准；设计师重新上传后再次调用，只改有变化的部分，完成后传 `saveBaseline: true` 更新基准。
 8. 全量读取：`moonvy_get_folder_layers` 扫描整个文件夹；默认最多返回 2000 个图层，可用 `maxTotalNodes` 调整，并发最多 8。
+   返回中的 `loadedFiles`、`skippedFiles`、`truncatedFiles` 和 `budgetExhaustedBy` 可用于判断是否需要提高 `maxChars` 或 `maxTotalNodes`。
 
 业务项目 `.gitignore` 建议：`.moonvy-mcp/cache/`；`snapshots/` 含设计稿文字和样式，团队共用基准时才提交；设计名敏感则整个 `.moonvy-mcp/` 不提交。catalog 只存白名单字段，不存 token/cookie/原始响应。
 

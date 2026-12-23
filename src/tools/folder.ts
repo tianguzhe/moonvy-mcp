@@ -46,6 +46,7 @@ interface FolderFileResult {
   url: string;
   nodeCount?: number;
   truncated?: boolean;
+  truncatedBy?: "maxChars" | "maxTotalNodes" | "maxNodesPerFile";
   layers?: unknown[];
   error?: string;
 }
@@ -95,6 +96,7 @@ export const registerFolderTools: ToolModule = (server, context) => {
         );
         let remainingChars = Math.max(1, maxChars - entryChars);
         let budgetExhausted = false;
+        let budgetExhaustedBy: "maxChars" | "maxTotalNodes" | undefined;
 
         const readNext = async (): Promise<void> => {
           for (;;) {
@@ -102,48 +104,61 @@ export const registerFolderTools: ToolModule = (server, context) => {
             cursor += 1;
             const file = files[index];
             if (!file) return;
-            const skipForBudget = (): void => {
+            const skipForBudget = (reason: "maxChars" | "maxTotalNodes"): void => {
               budgetExhausted = true;
+              budgetExhaustedBy ??= reason;
               results[index] = {
                 id: file.id,
                 name: file.name,
                 url: file.url,
                 nodeCount: 0,
                 truncated: true,
+                truncatedBy: reason,
                 layers: [],
               };
             };
             // 额度用完后不再下载，避免无用的网络请求。
             if (remaining <= 0) {
-              skipForBudget();
+              skipForBudget("maxTotalNodes");
               continue;
             }
             try {
               const { reader } = await loadDesign(context, file.url);
               // 等待下载期间，其他并发任务可能已用完额度。
               if (remaining <= 0) {
-                skipForBudget();
+                skipForBudget("maxTotalNodes");
                 continue;
               }
+              const nodeBudget = Math.min(maxNodesPerFile, remaining);
               const flat = reader.flatten({
-                maxNodes: Math.min(maxNodesPerFile, remaining),
+                maxNodes: nodeBudget,
                 includeHidden,
               });
               const { items: layers, chars } = takeWithinBudget(
                 flat.nodes.slice(0, remaining),
                 remainingChars,
               );
+              let truncatedBy: FolderFileResult["truncatedBy"];
+              if (flat.truncated) {
+                truncatedBy = maxNodesPerFile <= remaining ? "maxNodesPerFile" : "maxTotalNodes";
+              }
+              if (layers.length < flat.nodes.length) truncatedBy = "maxChars";
               remaining -= layers.length;
               remainingChars -= chars;
               // 字符预算用完后其余文件同样不再读取。
-              if (remainingChars <= 0 || layers.length < flat.nodes.length) remaining = 0;
+              if (remainingChars <= 0 || layers.length < flat.nodes.length) {
+                remaining = 0;
+                budgetExhaustedBy = "maxChars";
+              }
+              if (remaining <= 0 && !budgetExhaustedBy) budgetExhaustedBy = "maxTotalNodes";
               if (remaining <= 0) budgetExhausted = true;
               results[index] = {
                 id: file.id,
                 name: file.name,
                 url: file.url,
                 nodeCount: layers.length,
-                truncated: flat.truncated || layers.length < flat.nodes.length,
+                truncated: Boolean(truncatedBy),
+                ...(truncatedBy ? { truncatedBy } : {}),
                 layers,
               };
             } catch (error) {
@@ -178,6 +193,12 @@ export const registerFolderTools: ToolModule = (server, context) => {
           truncated,
           apiPages: listing.apiPages,
           concurrency,
+          maxChars,
+          maxTotalNodes,
+          loadedFiles: results.filter((result) => result.layers && result.layers.length > 0).length,
+          skippedFiles: results.filter((result) => result.layers?.length === 0).length,
+          truncatedFiles: results.filter((result) => result.truncated).length,
+          budgetExhaustedBy,
           durationMs: Date.now() - startedAt,
         };
       },
