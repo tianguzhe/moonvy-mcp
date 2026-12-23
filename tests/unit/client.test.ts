@@ -263,4 +263,16 @@ describe("listProjectNodes", () => {
     );
     expect(listing.nodes.map((node) => node.id)).toEqual(["a"]);
   });
+
+  it("caches and deduplicates directory listings briefly", async () => {
+    const { fetch, requests } = pagedFetch();
+    const client = createMoonvyClient(deps(fetch));
+    const url = "https://moonvy.com/project/p";
+    await Promise.all([client.listProjectNodes(url), client.listProjectNodes(url)]);
+    await client.listProjectNodes(url);
+    expect(requests).toHaveLength(4);
+    client.clearCache();
+    await client.listProjectNodes(url);
+    expect(requests).toHaveLength(8);
+  });
 });

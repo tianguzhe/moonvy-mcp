@@ -196,6 +196,16 @@ export const createMoonvyClient = ({
     now,
   });
   const designInflight = new Map<string, Promise<DesignData>>();
+  // 目录变化频率高于设计文件，使用短 TTL，避免连续批量读取重复 BFS 请求。
+  const listingCache: TtlCache<string, ProjectNodeListing> = createTtlCache<
+    string,
+    ProjectNodeListing
+  >({
+    ttlMs: Math.min(config.cacheTtlMs, 30_000),
+    maxEntries: 32,
+    now,
+  });
+  const listingInflight = new Map<string, Promise<ProjectNodeListing>>();
 
   const requireToken = (): string => {
     if (!config.token) {
@@ -243,7 +253,7 @@ export const createMoonvyClient = ({
     return parseGenome(response.bytes, config.maxGenomeUncompressedBytes);
   };
 
-  const listProjectNodes = async (
+  const fetchProjectNodes = async (
     url: string,
     options: ListingOptions = {},
   ): Promise<ProjectNodeListing> => {
@@ -302,6 +312,35 @@ export const createMoonvyClient = ({
     };
   };
 
+  const listProjectNodes = async (
+    url: string,
+    options: ListingOptions = {},
+  ): Promise<ProjectNodeListing> => {
+    const ids = parseMoonvyUrl(url);
+    const limit = Math.min(
+      toPositiveInteger(options.limit, LISTING_LIMITS.defaultLimit),
+      LISTING_LIMITS.hardMaxLimit,
+    );
+    const maxApiPages = Math.min(
+      toPositiveInteger(options.maxApiPages, LISTING_LIMITS.defaultMaxApiPages),
+      LISTING_LIMITS.hardMaxApiPages,
+    );
+    const cacheKey = `${ids.cleanUrl}|${limit}|${maxApiPages}`;
+    const cached = listingCache.get(cacheKey);
+    if (cached) return cached;
+    const pending = listingInflight.get(cacheKey);
+    if (pending) return pending;
+    const load = fetchProjectNodes(url, { limit, maxApiPages });
+    listingInflight.set(cacheKey, load);
+    try {
+      const listing = await load;
+      listingCache.set(cacheKey, listing);
+      return listing;
+    } finally {
+      if (listingInflight.get(cacheKey) === load) listingInflight.delete(cacheKey);
+    }
+  };
+
   const getDesignData = async (url: string): Promise<DesignData> => {
     const ids = parseMoonvyUrl(url);
     const nodeId = ids.fileId ?? ids.dirId;
@@ -349,6 +388,8 @@ export const createMoonvyClient = ({
     clearCache: () => {
       designCache.clear();
       designInflight.clear();
+      listingCache.clear();
+      listingInflight.clear();
     },
   };
 };

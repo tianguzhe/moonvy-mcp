@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 目录列表增加 30 秒短 TTL 缓存和并发请求去重，连续读取文件夹时减少重复 BFS API 请求；`moonvy_clear_cache` 会同时清除目录缓存
 - 大纲与 `format: "tree"` 中的 UUID 图层 ID 缩短为本稿内唯一的最短前缀（通常 8 位），所有工具都可直接使用；`json` 格式与落盘记录仍为完整 ID
 - Sketch 来源的下划线常与画面不符，不再写入样式，改为 `unverifiedDecoration` 提示对照截图
 - 字族末尾的字重拆到 `fontWeight`，如 `Alegreya Sans Light` 改为 `Alegreya Sans` + 300
