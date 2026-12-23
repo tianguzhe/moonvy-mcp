@@ -9,7 +9,7 @@
 ```bash
 bun run lint
 bun run check
-bun test
+bun run test
 bun run test:e2e
 ```
 

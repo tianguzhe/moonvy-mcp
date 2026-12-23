@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
 
 concurrency:
@@ -39,7 +39,7 @@ jobs:
         run: bun run check
 
       - name: Unit & integration tests
-        run: bun test
+        run: bun run test
 
       - name: Build & end-to-end tests
         run: bun run test:e2e
