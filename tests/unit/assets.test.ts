@@ -9,6 +9,7 @@ import { createGenomeReader } from "../../src/core/genome/reader";
 import { MoonvyError } from "../../src/errors";
 import type { DesignData, GenomeNode } from "../../src/types/moonvy";
 import { DEFAULT_UNIT_CONFIG } from "../../src/types/style";
+import { sketchGenome, SKETCH_IDS } from "../fixtures/genome";
 import { createFakeFetch, jsonResponse } from "../helpers/fakeFetch";
 import { pngDataUrl } from "../helpers/resources";
 
@@ -76,6 +77,7 @@ describe("resolveAssetSource", () => {
     expect(resolveAssetSource(design, "1:1", { type: "slice" }, reader)).toEqual({
       type: "slice",
       name: "Icon",
+      ownerId: "1:1",
       url: "https://fs.moonvy.com/icon.svg",
       extension: ".svg",
     });
@@ -107,6 +109,15 @@ describe("resolveAssetSource", () => {
   it("infers the asset type from the layer when omitted", () => {
     expect(resolveAssetSource(design, "1:1", {}, reader).type).toBe("slice");
     expect(resolveAssetSource(design, "1:2", {}, reader).type).toBe("image");
+  });
+
+  it("explains that unsliced pictures have no source file", () => {
+    const sketch = createGenomeReader(sketchGenome, DEFAULT_UNIT_CONFIG);
+    const source = { node: {}, genome: sketchGenome };
+    expect(() => resolveAssetSource(source, SKETCH_IDS.cover, {}, sketch)).toThrowError(
+      /not marked as a slice/,
+    );
+    expect(resolveAssetSource(source, SKETCH_IDS.icon, {}, sketch).type).toBe("slice");
   });
 
   it("reports missing assets and invalid combinations", () => {
@@ -149,6 +160,20 @@ describe("downloadAsset", () => {
     expect(result).toMatchObject({ success: true, filename: "Icon.svg", bytes: 6, type: "slice" });
     expect(result.path).toBe(join(dir, "Icon.svg"));
     expect(await readFile(result.path, "utf8")).toBe("<svg/>");
+  });
+
+  it("adds a numeric suffix instead of overwriting", async () => {
+    const names: string[] = [];
+    for (let index = 0; index < 3; index += 1) {
+      const result = await downloadAsset(
+        design,
+        "1:1",
+        { type: "slice", filename: "dup.svg", outputDir: dir },
+        { reader, fetchImpl: fetcher.fetch },
+      );
+      names.push(result.filename);
+    }
+    expect(names).toEqual(["dup.svg", "dup_1.svg", "dup_2.svg"]);
   });
 
   it("honors a custom filename and sanitizes path separators", async () => {

@@ -6,6 +6,7 @@ import {
   DEFAULT_MAX_DESIGN_CACHE_ENTRIES,
   DOWNLOAD_TIMEOUT_MS,
   LISTING_LIMITS,
+  MAX_API_RESPONSE_BYTES,
 } from "../constants";
 import { MoonvyError } from "../errors";
 import type {
@@ -147,10 +148,10 @@ const normalizeListItem = (
     projectId: ids.projectId,
     url: buildMoonvyUrl(ids.projectId, parentId, id),
     createdAt: normalizeTime(
-      pickDefined(record, ["createdAt", "created_at", "createTime", "ctime"]),
+      pickDefined(record, ["createdAt", "created_at", "createTime", "ctime", "createDate"]),
     ),
     updatedAt: normalizeTime(
-      pickDefined(record, ["updatedAt", "updated_at", "updateTime", "mtime"]),
+      pickDefined(record, ["updatedAt", "updated_at", "updateTime", "mtime", "modifDate"]),
     ),
   };
 };
@@ -208,7 +209,14 @@ export const createMoonvyClient = ({
   const callApi = (path: string, body: unknown): Promise<unknown> =>
     postJson(
       `${config.apiBase}${path}`,
-      { token: requireToken(), clientId: config.clientId, body, path, timeoutMs: API_TIMEOUT_MS },
+      {
+        token: requireToken(),
+        clientId: config.clientId,
+        body,
+        path,
+        timeoutMs: API_TIMEOUT_MS,
+        maxBytes: MAX_API_RESPONSE_BYTES,
+      },
       fetchImpl,
     );
 

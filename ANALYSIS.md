@@ -24,14 +24,14 @@
 
 ## 最终版的工具分层
 
-| 层级     | 工具                                                                                  | 作用                                    |
-| -------- | ------------------------------------------------------------------------------------- | --------------------------------------- |
-| 导航     | `moonvy_parse_url`、`moonvy_list_pages`                                               | 校验 URL、递归列项目目录和设计文件      |
-| 设计读取 | `moonvy_get_design`、`moonvy_list_layers`、`moonvy_get_node_style`、`moonvy_get_tree` | 获取元数据、图层索引、单节点样式和树    |
-| 前端还原 | `moonvy_get_ui_spec`、`moonvy_extract_tokens`                                         | 一次返回实现所需的样式树、CSS 和 token  |
-| 资源     | `moonvy_list_slices`、`moonvy_export_slices`、`moonvy_download_asset`                 | 列出切图、批量导出和下载资源            |
-| 项目索引 | `moonvy_sync_project`、`moonvy_search_designs`、`moonvy_get_tree_by_name`             | 按页面名、ID、URL、别名和标签查找设计稿 |
-| 运维     | `moonvy_clear_cache`                                                                  | 设计稿更新后清理内存缓存                |
+| 层级     | 工具                                                                                           | 作用                                    |
+| -------- | ---------------------------------------------------------------------------------------------- | --------------------------------------- |
+| 导航     | `moonvy_parse_url`、`moonvy_list_pages`                                                        | 校验 URL、递归列项目目录和设计文件      |
+| 设计读取 | `moonvy_get_design`、`moonvy_list_layers`、`moonvy_get_node_style`、`moonvy_get_tree`          | 获取元数据、图层索引、单节点样式和树    |
+| 前端还原 | `moonvy_get_ui_spec`、`moonvy_extract_tokens`                                                  | 一次返回实现所需的样式树、CSS 和 token  |
+| 资源     | `moonvy_list_slices`、`moonvy_export_slices`、`moonvy_download_asset`、`moonvy_get_screenshot` | 列出切图、批量导出和下载资源            |
+| 项目索引 | `moonvy_sync_project`、`moonvy_search_designs`、`moonvy_get_tree_by_name`                      | 按页面名、ID、URL、别名和标签查找设计稿 |
+| 运维     | `moonvy_clear_cache`                                                                           | 设计稿更新后清理内存缓存                |
 
 ## 关键工程决策
 

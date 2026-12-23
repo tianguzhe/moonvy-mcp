@@ -1,9 +1,12 @@
 import { z } from "zod";
 
+import { SCREENSHOT_DIMENSION } from "../constants";
 import { downloadAsset } from "../core/assets";
+import { getScreenshot } from "../core/screenshot";
 import { exportSlices, listSlices } from "../core/slices";
+import { MoonvyError } from "../errors";
 import { loadAssetDesign, loadDesign } from "./load";
-import { tool } from "./response";
+import { fail, ok, tool } from "./response";
 import {
   assetTypeSchema,
   designUrlSchema,
@@ -91,7 +94,9 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
         nodeId: z
           .string()
           .min(1)
-          .describe("Layer ID such as 4:1224, or a top-level Moonvy file UUID."),
+          .describe(
+            "Layer ID (such as 4:1224, or a UUID in Sketch designs), or a top-level Moonvy file UUID.",
+          ),
         type: assetTypeSchema
           .optional()
           .describe("Asset kind; inferred from the layer when omitted."),
@@ -116,5 +121,51 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
         { reader, fetchImpl: context.fetchImpl },
       );
     }),
+  );
+
+  server.registerTool(
+    "moonvy_get_screenshot",
+    {
+      title: "Get Moonvy screenshot",
+      description:
+        "Return a rendered image of a layer, or of the whole design when nodeId is omitted, to check the overall look before and after implementing. If the layer has no snapshot of its own, the nearest ancestor's is returned with exact=false.",
+      inputSchema: {
+        url: designUrlSchema,
+        nodeId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Optional layer ID from moonvy_list_layers or moonvy_get_tree."),
+        maxDimension: z
+          .number()
+          .int()
+          .min(64)
+          .max(SCREENSHOT_DIMENSION.max)
+          .default(SCREENSHOT_DIMENSION.default)
+          .describe(`Longest edge in pixels (default ${SCREENSHOT_DIMENSION.default}).`),
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async ({ url, nodeId, maxDimension }) => {
+      try {
+        const ids = context.client.parseUrl(url);
+        const target = nodeId ?? ids.fileId ?? ids.dirId;
+        if (!target) {
+          throw new MoonvyError(
+            "INVALID_URL",
+            "The URL points to a project root; a design file URL is required.",
+          );
+        }
+        const { design, reader } = await loadAssetDesign(context, url, target);
+        const { data, mimeType, ...info } = await getScreenshot(design, target, maxDimension, {
+          reader,
+          fetchImpl: context.fetchImpl,
+        });
+        const image = { type: "image" as const, data: data.toString("base64"), mimeType };
+        return { content: [...ok(info).content, image] };
+      } catch (error) {
+        return fail(error);
+      }
+    },
   );
 };

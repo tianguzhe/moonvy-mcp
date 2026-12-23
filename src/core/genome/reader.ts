@@ -11,7 +11,9 @@ import type {
   LayerTree,
   LayerTreeNode,
   LineHeightDetail,
+  NamedStyle,
   NodeStyle,
+  ScopeOptions,
   TraversalOptions,
   TreeOptions,
   UnitConfig,
@@ -132,8 +134,8 @@ export interface GenomeReader {
   flatten: (options?: TraversalOptions) => FlatLayerIndex;
   /** 嵌套图层树。 */
   buildTree: (options?: TreeOptions) => LayerTree;
-  /** 整张设计稿的设计 Token。 */
-  extractTokens: () => DesignTokens;
+  /** 范围内的设计 Token，默认整张设计稿。 */
+  extractTokens: (scope?: ScopeOptions) => DesignTokens;
   /** 文件元数据与画板列表。 */
   extractDesignMeta: (nodeMeta?: JsonObject) => DesignMeta;
 }
@@ -146,7 +148,7 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
   // layer tree、token 等工具时复用结果，避免重复遍历和样式解析。
   const flattenCache = new Map<string, FlatLayerIndex>();
   const treeCache = new Map<string, LayerTree>();
-  let tokensCache: DesignTokens | undefined;
+  const tokensCache = new Map<string, DesignTokens>();
   const DERIVED_CACHE_LIMIT = 8;
   const remember = <T>(cache: Map<string, T>, key: string, value: T): T => {
     cache.delete(key);
@@ -202,6 +204,16 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
     return null;
   };
 
+  /** 遍历的起点；子树保留父图层，使相对位置仍然正确。 */
+  const rootsInScope = ({ frameId, nodeId }: ScopeOptions): FoundNode[] => {
+    if (!nodeId) return pagesInScope(pages, frameId).map((node) => ({ node, parent: null }));
+    const found = findNode(nodeId);
+    if (!found) {
+      throw new MoonvyError("NOT_FOUND", `Node ${nodeId} was not found in the design.`);
+    }
+    return [found];
+  };
+
   const extractNodeStyleFor = (node: GenomeNode, parent: GenomeNode | null = null): NodeStyle =>
     extractNodeStyle(asRecord(genome), node, parent, unitsFor(node));
 
@@ -222,19 +234,19 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
         return;
       }
       const style = extractNodeStyleFor(node, parent);
-      if (includeHidden || style.visible) {
-        rows.push({
-          id: nodeIdOf(node),
-          name: stringify(node.name),
-          type: stringify(node.type),
-          depth,
-          ...style.layout,
-        });
-      }
+      // 父图层隐藏时子图层同样不可见，整棵子树都跳过。
+      if (!includeHidden && !style.visible) return;
+      rows.push({
+        id: nodeIdOf(node),
+        name: stringify(node.name),
+        type: stringify(node.type),
+        depth,
+        ...style.layout,
+      });
       for (const child of childrenOf(node)) visit(child, node, depth + 1);
     };
 
-    for (const page of pagesInScope(pages, options.frameId)) visit(page, null, 0);
+    for (const { node, parent } of rootsInScope(options)) visit(node, parent, 0);
     return { nodes: rows, truncated: hasMore, maxNodes };
   };
 
@@ -276,6 +288,9 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
         ...style.layout,
       };
       if (style.typography?.text) output.text = style.typography.text;
+      if (Object.keys(asRecord(node.slices)).length > 0) output.hasSlice = true;
+      const component = getString(node.masterName);
+      if (component) output.component = component;
       if (withStyle) output.style = style;
 
       const children = childrenOf(node);
@@ -291,14 +306,33 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
       return output;
     };
 
-    const tree = pagesInScope(pages, options.frameId)
-      .map((page) => convert(page, null, 0))
+    const tree = rootsInScope(options)
+      .map(({ node, parent }) => convert(node, parent, 0))
       .filter((page): page is LayerTreeNode => page !== null);
 
     return { tree, nodeCount: count, truncated, maxDepth, maxNodes };
   };
 
-  const computeExtractTokens = (): DesignTokens => {
+  const computeExtractTokens = (scope: ScopeOptions): DesignTokens => {
+    const roots = rootsInScope(scope);
+    const namedStyles = new Map<string, NamedStyle>();
+    const addNamedStyle = (
+      kind: NamedStyle["kind"],
+      name: string | undefined,
+      css: Record<string, string | undefined>,
+    ): void => {
+      if (!name) return;
+      const key = `${kind}|${name}`;
+      const existing = namedStyles.get(key);
+      if (existing) {
+        existing.count += 1;
+        return;
+      }
+      const defined = Object.entries(css).filter(
+        (entry): entry is [string, string] => entry[1] !== undefined,
+      );
+      namedStyles.set(key, { kind, name, css: Object.fromEntries(defined), count: 1 });
+    };
     const colors: string[] = [];
     const gradients: string[] = [];
     const fontFamilies: string[] = [];
@@ -314,6 +348,19 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
     const visit = (node: GenomeNode): void => {
       const style = extractNodeStyleFor(node);
       if (!style.visible) return;
+      addNamedStyle("fill", style.styleNames?.fill, { background: style.css.background });
+      addNamedStyle("layer", style.styleNames?.layer, {
+        background: style.css.background,
+        border: style.css.border,
+        boxShadow: style.css.boxShadow,
+      });
+      addNamedStyle("text", style.styleNames?.text, {
+        fontFamily: style.css.fontFamily,
+        fontSize: style.css.fontSize,
+        fontWeight: style.css.fontWeight,
+        lineHeight: style.css.lineHeight,
+        letterSpacing: style.css.letterSpacing,
+      });
       for (const fill of style.fills) {
         if (fill.includes("gradient(")) gradients.push(fill);
         else if (!fill.startsWith("image:")) colors.push(fill);
@@ -322,7 +369,10 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
 
       const typography = style.typography;
       if (typography) {
-        if (typography.color) colors.push(typography.color);
+        if (typography.color?.includes("gradient(")) gradients.push(typography.color);
+        else if (typography.color && !typography.color.startsWith("image:")) {
+          colors.push(typography.color);
+        }
         if (typography.fontFamily) fontFamilies.push(typography.fontFamily);
         if (typography.fontSize !== null) fontSizes.push(typography.fontSize);
         if (typography.fontWeight !== null) fontWeights.push(String(typography.fontWeight));
@@ -345,9 +395,9 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
       for (const child of childrenOf(node)) visit(child);
     };
 
-    for (const page of pages) {
-      visit(page);
-      collectSpacing(page, spacing);
+    for (const { node } of roots) {
+      visit(node);
+      collectSpacing(node, spacing);
     }
 
     const countOf = <T>(arr: T[]): { value: T; count: number }[] => {
@@ -361,7 +411,8 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
       return [...map.values()].sort((a, b) => b.count - a.count);
     };
     return {
-      units: unitsFor(null),
+      units: unitsFor(roots[0]?.node ?? null),
+      namedStyles: [...namedStyles.values()].sort((a, b) => b.count - a.count),
       colorCounts: countOf(colors),
       fontSizeCounts: countOf(fontSizes),
       spacingCounts: countOf(spacing),
@@ -388,10 +439,15 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
     );
     const includeHidden = options.includeHidden === true;
     const frameId = options.frameId ?? null;
-    const key = `${frameId ?? ""}|${maxNodes}|${includeHidden ? 1 : 0}`;
+    const nodeId = options.nodeId ?? null;
+    const key = `${frameId ?? ""}|${nodeId ?? ""}|${maxNodes}|${includeHidden ? 1 : 0}`;
     const cached = flattenCache.get(key);
     if (cached) return cached;
-    return remember(flattenCache, key, computeFlatten({ frameId, maxNodes, includeHidden }));
+    return remember(
+      flattenCache,
+      key,
+      computeFlatten({ frameId, nodeId, maxNodes, includeHidden }),
+    );
   };
 
   const buildTree = (options: TreeOptions = {}): LayerTree => {
@@ -410,20 +466,20 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
     const withStyle = options.withStyle !== false;
     const includeHidden = options.includeHidden === true;
     const frameId = options.frameId ?? null;
-    const key = `${frameId ?? ""}|${maxDepth}|${maxNodes}|${withStyle ? 1 : 0}|${includeHidden ? 1 : 0}`;
+    const nodeId = options.nodeId ?? null;
+    const key = `${frameId ?? ""}|${nodeId ?? ""}|${maxDepth}|${maxNodes}|${withStyle ? 1 : 0}|${includeHidden ? 1 : 0}`;
     const cached = treeCache.get(key);
     if (cached) return cached;
     return remember(
       treeCache,
       key,
-      computeBuildTree({ frameId, maxDepth, maxNodes, withStyle, includeHidden }),
+      computeBuildTree({ frameId, nodeId, maxDepth, maxNodes, withStyle, includeHidden }),
     );
   };
 
-  const extractTokens = (): DesignTokens => {
-    if (tokensCache) return tokensCache;
-    tokensCache = computeExtractTokens();
-    return tokensCache;
+  const extractTokens = (scope: ScopeOptions = {}): DesignTokens => {
+    const key = `${scope.frameId ?? ""}|${scope.nodeId ?? ""}`;
+    return tokensCache.get(key) ?? remember(tokensCache, key, computeExtractTokens(scope));
   };
 
   const extractDesignMeta = (nodeMeta: JsonObject = {}): DesignMeta => {

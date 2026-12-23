@@ -2,13 +2,14 @@ import { mkdir } from "node:fs/promises";
 import { extname, join } from "node:path";
 
 import { DOWNLOAD_TIMEOUT_MS, MAX_ASSET_BYTES } from "../constants";
-import { MoonvyError } from "../errors";
+import { isMoonvyError, MoonvyError } from "../errors";
 import type { AssetType, DesignData, GenomeNode } from "../types/moonvy";
 import { sanitizeFilename } from "../utils/filename";
 import { resolveOutputDir, writeFileExclusive } from "../utils/fs";
 import { asRecord, getString, isRecord, records, stringify } from "../utils/record";
+import { fillToCss } from "./genome/fill";
 import type { GenomeReader } from "./genome/reader";
-import { assertAllowedDownloadUrl, requestBytes, type Fetch } from "./http";
+import { assertAllowedDownloadUrl, requestBytes, type BytesResponse, type Fetch } from "./http";
 
 /** 月维文件存储地址，数据中缺少 URL 时使用。 */
 const FILE_STORAGE_ORIGIN = "https://fs.moonvy.com";
@@ -28,6 +29,8 @@ const CONTENT_TYPE_EXTENSIONS: readonly [string, string][] = [
 export interface AssetSource {
   type: AssetType;
   name: string;
+  /** 实际持有资源的图层；快照可能来自祖先图层，文件资源为 null。 */
+  ownerId: string | null;
   url: string;
   /** 按资源类型推断的扩展名，响应的 Content-Type 优先。 */
   extension: string;
@@ -138,6 +141,15 @@ const resolveLayerAsset = (
   }
 
   if (!hash) {
+    if (
+      type === "image" &&
+      records(layer.fills).some((fill) => fillToCss(fill) === "image:unknown")
+    ) {
+      throw new MoonvyError(
+        "NOT_FOUND",
+        `The picture in node ${stringify(layer.id ?? layer.nodeId)} has no source file because the layer is not marked as a slice in Moonvy. Mark it as a slice and re-upload, or use a placeholder.`,
+      );
+    }
     throw new MoonvyError(
       "NOT_FOUND",
       `Node ${stringify(layer.id ?? layer.nodeId)} does not expose a ${type} asset.`,
@@ -147,6 +159,7 @@ const resolveLayerAsset = (
   return {
     type,
     name: stringify(owner.name ?? layer.name, "asset"),
+    ownerId: stringify(owner.id ?? owner.nodeId),
     url: assetUrl(design.node, design.genome, hash),
     extension,
   };
@@ -164,17 +177,24 @@ const resolveFileAsset = (node: GenomeNode, requestedType: AssetType): AssetSour
   if (!url) {
     throw new MoonvyError("NOT_FOUND", "The Moonvy node has no downloadable file or preview.");
   }
-  return { type: requestedType, name: stringify(node.name, "asset"), url, extension: "" };
+  return {
+    type: requestedType,
+    name: stringify(node.name, "asset"),
+    ownerId: null,
+    url,
+    extension: "",
+  };
 };
 
-/** 判断资源类型：含 `:` 的是图层 ID，否则是文件 ID。 */
+/** 先按图层查找，找不到再视为文件 ID；Sketch 图层与文件都用 UUID，无法从格式区分。 */
 export const resolveAssetSource = (
   design: Pick<DesignData, "genome"> & { node: GenomeNode },
   nodeId: string,
   options: Pick<DownloadAssetOptions, "type" | "sliceFormat">,
   reader: Pick<GenomeReader, "findNode">,
 ): AssetSource => {
-  if (!nodeId.includes(":")) {
+  const found = reader.findNode(nodeId);
+  if (!found && !nodeId.includes(":")) {
     const type = options.type ?? "file";
     if (type !== "file" && type !== "snapshot") {
       throw new MoonvyError(
@@ -185,11 +205,24 @@ export const resolveAssetSource = (
     return resolveFileAsset(design.node, type);
   }
 
-  const found = reader.findNode(nodeId);
   if (!found)
     throw new MoonvyError("NOT_FOUND", `Node ${nodeId} was not found in the design genome.`);
   return resolveLayerAsset(design, found.node, reader, options.type, options.sliceFormat);
 };
+
+/** 从白名单域名下载资源。 */
+export const fetchAsset = (url: string, fetchImpl?: Fetch): Promise<BytesResponse> => {
+  assertAllowedDownloadUrl(url);
+  return requestBytes(
+    url,
+    { timeoutMs: DOWNLOAD_TIMEOUT_MS, maxBytes: MAX_ASSET_BYTES, label: "Asset download" },
+    fetchImpl,
+  );
+};
+
+/** `writeFileExclusive` 会包装系统错误，原始错误码在 `cause` 上。 */
+const isFileExistsError = (error: unknown): boolean =>
+  isMoonvyError(error) && asRecord(error.cause).code === "EEXIST";
 
 /** 下载切图、快照、图片填充或整个文件到本地目录。抛出 `VALIDATION`、`NOT_FOUND`、`HTTP_ERROR`、`LIMIT_EXCEEDED`。 */
 export const downloadAsset = async (
@@ -201,16 +234,7 @@ export const downloadAsset = async (
   const outputDir = resolveOutputDir(options.outputDir);
   const asset = resolveAssetSource(design, nodeId, options, deps.reader);
 
-  assertAllowedDownloadUrl(asset.url);
-  const response = await requestBytes(
-    asset.url,
-    {
-      timeoutMs: DOWNLOAD_TIMEOUT_MS,
-      maxBytes: MAX_ASSET_BYTES,
-      label: "Asset download",
-    },
-    deps.fetchImpl,
-  );
+  const response = await fetchAsset(asset.url, deps.fetchImpl);
 
   const ALLOWED_EXT = new Set([
     ".png",
@@ -234,19 +258,17 @@ export const downloadAsset = async (
 
   await mkdir(outputDir, { recursive: true });
   // 不覆盖已有文件：重名自动加后缀。
+  const ext = extname(filename);
+  const stem = ext ? filename.slice(0, -ext.length) : filename;
   let outputPath = join(outputDir, filename);
   for (let i = 1; ; i += 1) {
     try {
       await writeFileExclusive(outputPath, response.bytes);
       break;
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      const ext = extname(filename);
-      const stem = ext ? filename.slice(0, -ext.length) : filename;
-      const next = `${stem}_${i}${ext}`;
-      outputPath = join(outputDir, next);
-      if (i > 999) throw e;
-      filename = next;
+      if (!isFileExistsError(e) || i > 999) throw e;
+      filename = `${stem}_${i}${ext}`;
+      outputPath = join(outputDir, filename);
     }
   }
 

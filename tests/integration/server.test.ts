@@ -10,7 +10,7 @@ import { loadConfig } from "../../src/config";
 import { SERVER_NAME, SERVER_VERSION } from "../../src/constants";
 import { createMcpServer } from "../../src/server";
 import type { Genome, JsonObject } from "../../src/types/moonvy";
-import { nativeGenome, sampleGenome } from "../fixtures/genome";
+import { nativeGenome, sampleGenome, sketchGenome, SKETCH_IDS } from "../fixtures/genome";
 import { createFakeFetch, jsonResponse, type RecordedRequest } from "../helpers/fakeFetch";
 import { pngDataUrl } from "../helpers/resources";
 
@@ -77,6 +77,7 @@ const TOOL_NAMES = [
   "moonvy_list_slices",
   "moonvy_export_slices",
   "moonvy_download_asset",
+  "moonvy_get_screenshot",
   "moonvy_sync_project",
   "moonvy_search_designs",
   "moonvy_get_tree_by_name",
@@ -84,7 +85,7 @@ const TOOL_NAMES = [
 ];
 
 describe("MCP server", () => {
-  it("announces itself and exposes all sixteen tools with annotations", async () => {
+  it("announces itself and exposes all seventeen tools with annotations", async () => {
     const client = await connect();
     expect(client.getServerVersion()).toEqual({ name: SERVER_NAME, version: SERVER_VERSION });
     expect(client.getInstructions()).toContain("moonvy_list_pages");
@@ -277,6 +278,51 @@ describe("MCP server", () => {
     await client.close();
   });
 
+  it("returns compact trees by default and full styles on request", async () => {
+    const client = await connect();
+    type Tree = { tree: { css?: object; style?: { units: object } }[]; nodeCount: number };
+    const call = async (args: object) =>
+      payload<Tree>(
+        await client.callTool({ name: "moonvy_get_tree", arguments: { url: FILE_URL, ...args } }),
+      );
+    const compact = await call({ nodeId: "1:4" });
+    expect(compact).toMatchObject({ nodeCount: 1, tree: [{ css: { background: "#1677ff" } }] });
+    expect(compact.tree[0]?.style).toBeUndefined();
+    const full = await call({ nodeId: "1:4", detail: "full" });
+    expect(full.tree[0]?.style?.units).toBeTruthy();
+
+    const spec = payload<{ tokens: { colors: string[] } }>(
+      await client.callTool({
+        name: "moonvy_get_ui_spec",
+        arguments: { url: FILE_URL, nodeId: "1:4" },
+      }),
+    );
+    expect(spec.tokens.colors).toEqual(["#1677ff"]);
+    await client.close();
+  });
+
+  it("stops downloading folder designs once the layer budget is spent", async () => {
+    let loads = 0;
+    const client = await connect((request) => {
+      if (request.url === `${API}/anynode/list`) {
+        const list = ["f1", "f2", "f3"].map((id) => ({ id, type: "design", name: id }));
+        return jsonResponse({ list, hasNext: false });
+      }
+      if (request.url === `${API}/anynode/get`) loads += 1;
+      return undefined;
+    });
+    const result = payload<{ truncated: boolean; files: unknown[] }>(
+      await client.callTool({
+        name: "moonvy_get_folder_layers",
+        arguments: { url: "https://moonvy.com/project/p/d", maxTotalNodes: 1, concurrency: 1 },
+      }),
+    );
+    expect(loads).toBe(1);
+    expect(result.truncated).toBe(true);
+    expect(result.files).toHaveLength(3);
+    await client.close();
+  });
+
   it("lists project pages", async () => {
     const client = await connect((request) =>
       request.url === `${API}/anynode/list`
@@ -394,6 +440,76 @@ describe("asset tools over MCP", () => {
     );
     expect(downloaded).toMatchObject({ success: true, type: "snapshot" });
     expect(downloaded.path).toBe(join(dir, "Board.png"));
+    await client.close();
+  });
+
+  it("returns layer snapshots and file previews as images", async () => {
+    const png = await pngDataUrl(2000, 1000);
+    const client = await connectWithSlice(png, png);
+    const result = await client.callTool({
+      name: "moonvy_get_screenshot",
+      arguments: { url: FILE_URL, nodeId: "2:1", maxDimension: 500 },
+    });
+    // 图层自身没有快照，返回的是祖先画板的图。
+    expect(payload(result)).toMatchObject({
+      sourceNodeId: "frame",
+      exact: false,
+      width: 500,
+      height: 250,
+    });
+    const blocks = result.content as { type: string; mimeType?: string; data?: string }[];
+    expect(blocks[1]).toMatchObject({ type: "image", mimeType: "image/jpeg" });
+    expect(Buffer.from(blocks[1]?.data ?? "", "base64").subarray(0, 2)).toEqual(
+      Buffer.from([0xff, 0xd8]),
+    );
+    await client.close();
+
+    const urls: string[] = [];
+    const bytes = Buffer.from(png.split(",")[1] ?? "", "base64");
+    const previewClient = await connect((request) => {
+      urls.push(request.url);
+      return request.url.startsWith("https://fs.moonvy.com/preview.png")
+        ? new Response(bytes, { headers: { "content-type": "image/png" } })
+        : undefined;
+    });
+    const preview = await previewClient.callTool({
+      name: "moonvy_get_screenshot",
+      arguments: { url: FILE_URL },
+    });
+    expect(payload(preview)).toMatchObject({ exact: true, width: 1024 });
+    // 签名只用于下载，不返回给模型。
+    expect(urls).toContain("https://fs.moonvy.com/preview.png?token=preview-secret");
+    expect(text(preview)).not.toContain("preview-secret");
+    expect(urls).not.toContain(GENOME_URL);
+    await previewClient.close();
+  });
+
+  it("treats UUID layer IDs from Sketch designs as layers", async () => {
+    const png = await pngDataUrl(48, 48);
+    const client = await connect((request) => {
+      if (request.url === `${API}/anynode/get`) {
+        const node = { ...fileNode, meta: { assets: { "icon-hash": png, "snap-hash": png } } };
+        return jsonResponse({ data: { node } });
+      }
+      return request.url === GENOME_URL ? jsonResponse(sketchGenome) : undefined;
+    });
+    const asset = await client.callTool({
+      name: "moonvy_download_asset",
+      arguments: { url: FILE_URL, nodeId: SKETCH_IDS.icon, outputDir: dir },
+    });
+    expect(payload(asset)).toMatchObject({ type: "slice", filename: "Icon.png" });
+    const shot = async (nodeId: string) =>
+      payload(
+        await client.callTool({
+          name: "moonvy_get_screenshot",
+          arguments: { url: FILE_URL, nodeId },
+        }),
+      );
+    expect(await shot(SKETCH_IDS.board)).toMatchObject({ exact: true });
+    expect(await shot(SKETCH_IDS.icon)).toMatchObject({
+      exact: false,
+      sourceNodeId: SKETCH_IDS.board,
+    });
     await client.close();
   });
 

@@ -86,18 +86,27 @@ export const registerFolderTools: ToolModule = (server, context) => {
             cursor += 1;
             const file = files[index];
             if (!file) return;
+            const skipForBudget = (): void => {
+              budgetExhausted = true;
+              results[index] = {
+                id: file.id,
+                name: file.name,
+                url: file.url,
+                nodeCount: 0,
+                truncated: true,
+                layers: [],
+              };
+            };
+            // 额度用完后不再下载，避免无用的网络请求。
+            if (remaining <= 0) {
+              skipForBudget();
+              continue;
+            }
             try {
               const { reader } = await loadDesign(context, file.url);
+              // 等待下载期间，其他并发任务可能已用完额度。
               if (remaining <= 0) {
-                budgetExhausted = true;
-                results[index] = {
-                  id: file.id,
-                  name: file.name,
-                  url: file.url,
-                  nodeCount: 0,
-                  truncated: true,
-                  layers: [],
-                };
+                skipForBudget();
                 continue;
               }
               const flat = reader.flatten({

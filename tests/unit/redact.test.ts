@@ -61,7 +61,7 @@ describe("tool 结果包装", () => {
     const wrapped = tool(async (value: { token: string }) => ({ token: value.token }));
 
     expect(await wrapped({ token: "secret" })).toEqual({
-      content: [{ type: "text", text: '{\n  "token": "[REDACTED]"\n}' }],
+      content: [{ type: "text", text: '{"token":"[REDACTED]"}' }],
     });
     expect(ok({ a: 1 }).isError).toBeUndefined();
     expect(fail(new Error("Bearer abc.def"))).toEqual({
@@ -77,7 +77,7 @@ describe("tool 结果包装", () => {
     const wrapped = tool(async (value: { token: string }) => ({ token: value.token }));
 
     expect(await wrapped({ token: "secret" })).toEqual({
-      content: [{ type: "text", text: '{\n  "token": "[REDACTED]"\n}' }],
+      content: [{ type: "text", text: '{"token":"[REDACTED]"}' }],
     });
     expect(ok({ a: 1 }).isError).toBeUndefined();
     expect(fail(new Error("Bearer abc.def"))).toEqual({

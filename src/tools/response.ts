@@ -3,9 +3,9 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { toErrorMessage } from "../errors";
 import { redact, redactSecrets } from "../utils/redact";
 
-/** 把结果序列化为脱敏后的 JSON 文本。 */
+/** 把结果序列化为脱敏后的 JSON 文本；不缩进，避免空白占用模型上下文。 */
 export const ok = (value: unknown): CallToolResult => ({
-  content: [{ type: "text", text: JSON.stringify(redact(value), null, 2) }],
+  content: [{ type: "text", text: JSON.stringify(redact(value)) }],
 });
 
 /** 把异常转换为 MCP 错误结果。 */

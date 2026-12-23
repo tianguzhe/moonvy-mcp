@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **返回结构变更**：`moonvy_get_tree` / `moonvy_get_ui_spec` / `moonvy_get_tree_by_name` 默认返回精简树，重复样式提取到 `sharedStyles`；传 `detail: "full"` 恢复原结构
+- `moonvy_get_folder_layers` 的 `maxTotalNodes` 默认值从 100000 降至 2000，额度用完后不再下载剩余文件
+- 新增 `moonvy_get_screenshot`，直接返回图片（共 17 工具）
+- 图层树、图层列表、tokens 支持用 `nodeId` 限定到任意子树；`moonvy_get_ui_spec` 的 tokens 跟随范围
+- 保留设计样式名：节点 `styleNames` 与 tokens `namedStyles`
+- 429 / 502 / 503 / 504 最多重试 2 次；API 响应增加大小上限
+- 修复 `moonvy_download_asset` 遇到同名文件报错，改为追加序号
+- 修复多层填充叠放顺序相反，以及多层填充、渐变文字生成无效 CSS
+- 适配 Sketch 来源的设计稿：UUID 图层 ID 的截图与下载、`inset` 内阴影、背景与图层模糊、字重推断、下划线、富文本分段文字、`blend.visible`、更新时间
+- 图层树标注切图（`hasSlice`）、组件名（`component`）、旋转翻转（`transform`）；未标切图、因此没有源文件的图片标为 `image:unknown`
+- 修复 `moonvy_list_layers` / `moonvy_get_folder_layers` 返回隐藏图层的子图层
+- 修复请求超时未提示 `timed out`，并覆盖读取响应体阶段
+- 工具返回的 JSON 不再缩进，减少上下文占用
+- TypeScript 降至 6.x：tsup 依赖的 compiler API 在 7 中已移除，会导致构建失败；CI 改为监听 `master`
+
 ## 1.0.0 - 2026-12-23
 
 最终版：取长补短自 louhaojie99/mcp-server-moonvy（骨架，MIT）、Cc-Zzh1/moonvy-ui-mcp（CSS 还原，MIT）、cinob/moonvy-design-mcp（索引工作流思想，clean-room 重写）。

@@ -2,7 +2,7 @@ import { readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { requestBytes, postJson } from "../../src/core/http";
 import { isMoonvyError, MoonvyError } from "../../src/errors";
@@ -88,6 +88,78 @@ describe("requestBytes", () => {
         aborting.fetch,
       ),
     ).rejects.toThrowError(/timed out after 1000 ms/);
+  });
+});
+
+describe("requestBytes retries", () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout"] }));
+  afterEach(() => void vi.useRealTimers());
+
+  const request = async (statuses: number[]) => {
+    let call = 0;
+    const { fetch, requests } = createFakeFetch(
+      () => new Response("body", { status: statuses[call++] ?? 200 }),
+    );
+    const settle = async (): Promise<unknown> => {
+      try {
+        return await requestBytes(
+          "https://a.moonvy.com/x",
+          { timeoutMs: 1000, label: "Test" },
+          fetch,
+        );
+      } catch (error) {
+        return error;
+      }
+    };
+    const pending = settle();
+    await vi.runAllTimersAsync();
+    return { result: await pending, calls: requests.length };
+  };
+
+  it("retries transient statuses until they succeed", async () => {
+    const { result, calls } = await request([429, 503, 200]);
+    expect(result).toMatchObject({ status: 200 });
+    expect(calls).toBe(3);
+  });
+
+  it("gives up after a bounded number of attempts", async () => {
+    const { result, calls } = await request([503, 503, 503, 200]);
+    expect(result).toMatchObject({ code: "HTTP_ERROR", status: 503 });
+    expect(calls).toBe(3);
+  });
+
+  it("does not retry permanent failures", async () => {
+    const { result, calls } = await request([401, 200]);
+    expect(result).toMatchObject({ status: 401 });
+    expect(calls).toBe(1);
+  });
+});
+
+describe("requestBytes timeouts", () => {
+  const timeoutMessage = "Download timed out after 20 ms.";
+
+  it("reports a timeout while waiting for the response", async () => {
+    const hang = ((_url: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      })) as unknown as typeof fetch;
+    await expect(
+      requestBytes("https://a.moonvy.com/x", { timeoutMs: 20, label: "Download" }, hang),
+    ).rejects.toMatchObject({ code: "HTTP_ERROR", message: timeoutMessage });
+  });
+
+  it("reports a timeout while reading the body", async () => {
+    const stall = (async (_url: string, init: RequestInit) =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            init.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
+          },
+        }),
+      )) as unknown as typeof fetch;
+    await expect(
+      requestBytes("https://a.moonvy.com/x", { timeoutMs: 20, label: "Download" }, stall),
+    ).rejects.toMatchObject({ code: "HTTP_ERROR", message: timeoutMessage });
   });
 });
 

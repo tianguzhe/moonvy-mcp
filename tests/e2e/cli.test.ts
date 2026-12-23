@@ -53,7 +53,7 @@ describe("CLI (dist/index.js)", () => {
       await client.connect(transport);
 
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(16);
+      expect(tools).toHaveLength(17);
 
       const parsed = await client.callTool({
         name: "moonvy_parse_url",

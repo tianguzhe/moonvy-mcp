@@ -25,7 +25,7 @@ English | [简体中文](./architecture.md)
 │   design.ts         get_design, list_layers, get_node_style  │
 │                     get_tree, extract_tokens, get_ui_spec    │
 │   assets.ts         list_slices, export_slices,              │
-│                     download_asset                           │
+│                     download_asset, get_screenshot          │
 │   cache.ts          clear_cache                              │
 │   response.ts       ok / fail result wrappers                │
 ├─────────────────────────────────────────────────────────────┤
@@ -40,8 +40,10 @@ English | [简体中文](./architecture.md)
 │     fill.ts           Colors and gradients → CSS             │
 │     layout.ts         Rectangles and parent-relative offsets │
 │     units.ts          px / rpx conversion                    │
+│     compact.ts       compact tree, shared styles            │
 │   slices.ts         Slice export (sharp, pdf-lib, @jsquash/jxl) │
 │   assets.ts         Single asset download                    │
+│   screenshot.ts     snapshot download and resizing          │
 │   http.ts           HTTP requests with timeouts and size caps │
 │   cache.ts          In-memory cache with TTL and size bound  │
 │   url.ts             Moonvy URL parsing                      │

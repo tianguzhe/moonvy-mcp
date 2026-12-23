@@ -12,6 +12,13 @@ import { colorToCss, fillToCss, normalizeFillDetail } from "./fill";
 import { relativeMetrics } from "./layout";
 import { cssLength, cssNumber } from "./units";
 
+/** 读取关联样式的名称；字段缺失时省略。 */
+const linkedStyleName = (genome: Genome, group: string, id: unknown): string | undefined => {
+  if (id === undefined || id === null || id === "") return undefined;
+  const linked = records(asRecord(genome.styles)[group]).find((style) => style.id === id);
+  return getString(linked?.name) ?? undefined;
+};
+
 /** 读取节点自身的填充，没有则取关联样式的填充。 */
 const resolveLinkedFills = (genome: Genome, node: GenomeNode): unknown[] => {
   if (Array.isArray(node.fills) && node.fills.length > 0) return node.fills;
@@ -73,8 +80,42 @@ const lineHeightToCss = (text: TypographyStyle, units: DesignUnits): string | un
   return undefined;
 };
 
-const normalizeFontWeight = (value: unknown): string | number | null =>
-  typeof value === "number" || typeof value === "string" ? value : null;
+/** 顺序有意义：`ExtraBold`、`SemiBold` 必须先于 `Bold` 匹配。 */
+const FONT_WEIGHT_NAMES: readonly [RegExp, number][] = [
+  [/thin|hairline/i, 100],
+  [/(extra|ultra)[\s_-]?light/i, 200],
+  [/light/i, 300],
+  [/medium/i, 500],
+  [/(semi|demi)[\s_-]?bold/i, 600],
+  [/(extra|ultra)[\s_-]?bold|heavy/i, 800],
+  [/black/i, 900],
+  [/bold/i, 700],
+  [/regular|normal|book/i, 400],
+];
+
+/**
+ * 读取字重。Sketch 来源没有 `fontWeight`，只能从字体名推断；
+ * 优先用 PostScript 名，因为字重可能写在字族里（如 `Alegreya Sans Light` + `Regular`）。
+ */
+const readFontWeight = (segment: GenomeNode): string | number | null => {
+  const value = segment.fontWeight;
+  if (typeof value === "number" || typeof value === "string") return value;
+  const fontName = asRecord(segment.fontName);
+  const suffix = getString(fontName.postscriptName)?.split("-")[1];
+  for (const name of [suffix, getString(fontName.style)]) {
+    const match = name ? FONT_WEIGHT_NAMES.find(([pattern]) => pattern.test(name)) : undefined;
+    if (match) return match[1];
+  }
+  return null;
+};
+
+/** 片段文字；Sketch 来源只给出在全文中的起止位置。 */
+const readSegmentText = (segment: GenomeNode, fullText: string | null): string | null => {
+  const own = getString(segment.text) ?? getString(segment.characters);
+  if (own !== null || fullText === null) return own;
+  const { start, end } = segment;
+  return typeof start === "number" && typeof end === "number" ? fullText.slice(start, end) : null;
+};
 
 /** 从首个文本段提取排版信息。 */
 const extractTypography = (node: GenomeNode, genome: Genome): TypographyStyle | null => {
@@ -102,10 +143,10 @@ const extractTypography = (node: GenomeNode, genome: Genome): TypographyStyle | 
     const segFills = seg.fills ?? seg.fill;
     const segFillArr = segFills ? asArray(segFills) : [];
     return {
-      text: getString(seg.text) ?? getString(seg.characters),
+      text: readSegmentText(seg, text),
       fontFamily: getString(asRecord(seg.fontName).family) ?? getString(seg.fontFamily),
       fontSize: roundTo(seg.fontSize),
-      fontWeight: normalizeFontWeight(seg.fontWeight),
+      fontWeight: readFontWeight(seg),
       color: segFillArr.length > 0 ? fillToCss(segFillArr[0]) : null,
     };
   });
@@ -115,11 +156,12 @@ const extractTypography = (node: GenomeNode, genome: Genome): TypographyStyle | 
     fontFamily: getString(fontName.family) ?? getString(source.fontFamily),
     fontStyle: getString(fontName.style) ?? getString(source.fontStyle),
     fontSize: roundTo(source.fontSize),
-    fontWeight: normalizeFontWeight(source.fontWeight),
+    fontWeight: readFontWeight(source),
     lineHeight: lineHeight.value,
     lineHeightUnit: lineHeight.unit,
     letterSpacing: roundTo(asRecord(source.letterSpacing).value ?? source.letterSpacing),
     textAlign: getString(source.textAlign) ?? getString(textbox.align),
+    textDecoration: getString(source.textDecoration),
     color: fills.length > 0 ? fillToCss(fills[0]) : null,
   };
 };
@@ -154,6 +196,12 @@ const extractBorders = (node: GenomeNode, units: DesignUnits): BorderStyle[] =>
     ];
   });
 
+/** 月维写作 `filterBackdropBlur`，其余写法用于兼容。 */
+const isBackgroundBlur = (type: string): boolean => /back(ground|drop)[\s_-]?blur$/i.test(type);
+
+/** 图层模糊，如 `filterBlur`。 */
+const isLayerBlur = (type: string): boolean => /blur$/i.test(type) && !isBackgroundBlur(type);
+
 /** 提取可见的效果。 */
 const extractEffects = (node: GenomeNode, units: DesignUnits): EffectStyle[] =>
   asArray(node.effects ?? node.shadows).flatMap((effect) => {
@@ -167,22 +215,41 @@ const extractEffects = (node: GenomeNode, units: DesignUnits): EffectStyle[] =>
     };
     const color = colorToCss(effect.color, effect.opacity ?? 1);
     const lengths = Object.values(values).map((value) => cssLength(value, units) ?? "0");
+    const type = stringify(effect.type, "shadow");
     return [
       {
-        type: stringify(effect.type, "shadow"),
+        type,
         color,
         ...values,
         unit: "px",
         cssUnit: units.cssUnit,
         cssScale: units.scale,
-        css: [
-          ...(stringify(effect.type).toLowerCase().includes("inner") ? ["inset"] : []),
-          ...lengths,
-          color ?? "rgba(0, 0, 0, 0.2)",
-        ].join(" "),
+        css: /blur$/i.test(type)
+          ? `blur(${cssLength(values.blur, units) ?? "0"})`
+          : [
+              ...(effect.inset === true || type.toLowerCase().includes("inner") ? ["inset"] : []),
+              ...lengths,
+              color ?? "rgba(0, 0, 0, 0.2)",
+            ].join(" "),
       },
     ];
   });
+
+const isGradient = (value: string): boolean => value.includes("gradient(");
+
+/**
+ * 月维的填充从底到顶排列，CSS 背景从顶到底，因此需要反转。
+ * CSS 只允许最后一层背景是纯色，其余纯色层需写成单色渐变，否则整条声明失效。
+ */
+const layeredBackground = (fills: readonly string[]): string =>
+  fills
+    .toReversed()
+    .map((layer, index) =>
+      index === fills.length - 1 || isGradient(layer)
+        ? layer
+        : `linear-gradient(${layer}, ${layer})`,
+    )
+    .join(", ");
 
 /** 计算节点的完整样式，`parent` 为 null 表示画板。 */
 export const extractNodeStyle = (
@@ -203,9 +270,24 @@ export const extractNodeStyle = (
     node.type === "text"
       ? null
       : usableFills.length > 0
-        ? usableFills.join(", ")
+        ? layeredBackground(usableFills)
         : (fillValues[0] ?? null);
   const clipContent = node.clipContent ?? node.clipsContent;
+
+  const layerName = getString(asRecord(node.extraData).layerStyleName);
+  const fillName = linkedStyleName(genome, "fillStyles", node.fillLink);
+  const textName = linkedStyleName(
+    genome,
+    "textStyles",
+    node.textLink ?? asRecord(asArray(asRecord(node.textbox).segments)[0]).textLink,
+  );
+
+  const styleNames = {
+    ...(fillName ? { fill: fillName } : {}),
+    ...(textName ? { text: textName } : {}),
+    ...(layerName ? { layer: layerName } : {}),
+  };
+  const transform = asRecord(node.transform);
 
   const style: NodeStyle = {
     units,
@@ -218,7 +300,10 @@ export const extractNodeStyle = (
     borders: extractBorders(node, units),
     effects: extractEffects(node, units),
     typography,
-    visible: node.visible !== false && node.hidden !== true,
+    ...(Object.keys(styleNames).length > 0 ? { styleNames } : {}),
+    ...(Object.keys(transform).length > 0 ? { transform } : {}),
+    visible:
+      node.visible !== false && node.hidden !== true && asRecord(node.blend).visible !== false,
     clipContent: typeof clipContent === "boolean" ? clipContent : null,
     css: {},
   };
@@ -259,15 +344,35 @@ export const styleToCss = (style: NodeStyle): Record<string, string> => {
   const shadows = style.effects.filter(isShadow).map((effect) => effect.css);
   if (shadows.length > 0) css.boxShadow = shadows.join(", ");
 
+  const backdropBlurs = style.effects
+    .filter((effect) => isBackgroundBlur(effect.type))
+    .map((effect) => effect.css);
+  if (backdropBlurs.length > 0) css.backdropFilter = backdropBlurs.join(" ");
+  const layerBlurs = style.effects
+    .filter((effect) => isLayerBlur(effect.type))
+    .map((effect) => effect.css);
+  if (layerBlurs.length > 0) css.filter = layerBlurs.join(" ");
+
   const text = style.typography;
   if (text) {
-    if (text.color) css.color = text.color;
+    if (text.color && isGradient(text.color)) {
+      // `color` 不接受渐变，只能把渐变背景裁剪到文字。
+      css.background = text.color;
+      css.backgroundClip = "text";
+      css.WebkitBackgroundClip = "text";
+      css.color = "transparent";
+    } else if (text.color && !text.color.startsWith("image:")) {
+      css.color = text.color;
+    }
     if (text.fontFamily) css.fontFamily = text.fontFamily;
     css.fontSize = cssLength(text.fontSize, units) ?? undefined;
     if (text.fontWeight !== null) css.fontWeight = String(text.fontWeight);
     css.lineHeight = lineHeightToCss(text, units);
     css.letterSpacing = cssLength(text.letterSpacing, units) ?? undefined;
     if (text.textAlign) css.textAlign = text.textAlign;
+    if (text.textDecoration && text.textDecoration !== "none") {
+      css.textDecoration = text.textDecoration;
+    }
   }
 
   return Object.fromEntries(

@@ -6,7 +6,7 @@
 
 ## 快速开始
 
-需要 Bun ≥ 1.4。登录月维打开任意设计稿，在浏览器控制台执行并复制 token：
+需要 Bun ≥ 1.5。登录月维打开任意设计稿，在浏览器控制台执行并复制 token：
 
 ```js
 copy(window.app?.api?.$options?.token);
@@ -47,9 +47,9 @@ env = { MOONVY_TOKEN = "<your-token>", MOONVY_CLIENT_ID = "<window-client-id>" }
 tool_timeout_sec = 180
 ```
 
-本地构建：`bun install && bun run build && bun test`。
+本地构建：`bun install && bun run build && bun run test`。
 
-## 工具（16 个）
+## 工具（17 个）
 
 | 工具                       | 用途                                                               |
 | -------------------------- | ------------------------------------------------------------------ |
@@ -58,13 +58,14 @@ tool_timeout_sec = 180
 | `moonvy_get_design`        | 标题、画板 ID/尺寸、预览、版本                                     |
 | `moonvy_list_layers`       | 扁平图层索引（找 nodeId）                                          |
 | `moonvy_get_node_style`    | 单节点精确样式 + 可直接用的 CSS（多段文本全量）                    |
-| `moonvy_get_tree`          | 嵌套图层树（可带样式、限深限量）                                   |
-| `moonvy_extract_tokens`    | 颜色/渐变/字体/字号/行高/圆角/间距/阴影 + 频次                     |
-| `moonvy_get_ui_spec`       | 前端首选：meta + tokens + 样式树 + 实现说明一次返回                |
+| `moonvy_get_tree`          | 嵌套图层树，默认精简；`nodeId` 取子树，`detail: "full"` 取完整样式 |
+| `moonvy_extract_tokens`    | 样式名/颜色/渐变/字体/字号/行高/圆角/间距/阴影 + 频次，可按范围    |
+| `moonvy_get_ui_spec`       | 前端首选：meta + tokens + 样式树 + 实现说明一次返回，默认精简      |
 | `moonvy_get_folder_layers` | 一次读取整个项目或文件夹下的所有设计图层，受并发和总量限制         |
 | `moonvy_list_slices`       | 列已标记切图及 variant                                             |
 | `moonvy_export_slices`     | 批量导出 png/jpeg/webp/avif/jxl/svg/pdf × 1/2/3x，不覆盖、逐项容错 |
 | `moonvy_download_asset`    | 下载切图/快照/图片填充/整文件，不覆盖、扩展名白名单                |
+| `moonvy_get_screenshot`    | 返回图层快照或整稿预览图，供模型直接查看                           |
 | `moonvy_sync_project`      | 同步项目索引到 `<workspace>/.moonvy-mcp/catalog.json`              |
 | `moonvy_search_designs`    | 按名字/别名/标签搜索引（离线）                                     |
 | `moonvy_get_tree_by_name`  | 按名字取样式树；重名返回 ambiguous 候选                            |
@@ -75,8 +76,9 @@ tool_timeout_sec = 180
 1. 首次：`moonvy_sync_project`（projectUrl + 前端项目绝对路径 workspaceDir），生成 `.moonvy-mcp/catalog.json`；在 `aliases.json` 维护代码文件→设计稿名映射，如 `{"pages/index/index.vue": "首页"}`，也支持一个别名映射到多个设计稿。
 2. 开发时：`moonvy_search_designs` / `moonvy_get_tree_by_name` 按名字、ID、URL、别名或标签取稿，不用贴 UUID 链接。
 3. 还原：`moonvy_get_ui_spec` 拿精确值，别靠看图猜；真实颜色常在子节点 `bg`/`text`/`Path` 上。
+   大稿先用 `moonvy_get_tree`（`withStyle: false`）看大纲，再传 `nodeId` 逐块读取；用 `moonvy_get_screenshot` 核对整体观感。
 4. 切图：`moonvy_list_slices` → `moonvy_export_slices`。
-5. 全量读取：`moonvy_get_folder_layers` 扫描整个文件夹；大目录优先调小 `maxTotalNodes`，并发最多 8。
+5. 全量读取：`moonvy_get_folder_layers` 扫描整个文件夹；默认最多返回 2000 个图层，可用 `maxTotalNodes` 调整，并发最多 8。
 
 业务项目 `.gitignore` 建议：`.moonvy-mcp/cache/`；设计名敏感则整个 `.moonvy-mcp/` 不提交。catalog 只存白名单字段，不存 token/cookie/原始响应。
 

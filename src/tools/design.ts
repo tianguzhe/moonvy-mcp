@@ -1,16 +1,24 @@
 import { z } from "zod";
 
 import { TRAVERSAL_LIMITS } from "../constants";
+import { compactTree } from "../core/genome/compact";
 import { MoonvyError } from "../errors";
 import { loadDesign } from "./load";
 import { tool } from "./response";
-import { designUrlSchema, frameIdSchema, includeHiddenSchema, maxNodesSchema } from "./schemas";
+import {
+  designUrlSchema,
+  detailSchema,
+  frameIdSchema,
+  includeHiddenSchema,
+  maxNodesSchema,
+  scopeNodeIdSchema,
+} from "./schemas";
 import type { ToolModule } from "./types";
 
 const nodeIdSchema = z
   .string()
   .min(1)
-  .describe("Layer ID such as 4:1224, taken from moonvy_list_layers or moonvy_get_tree.");
+  .describe("Layer ID such as 4:1224 or a UUID, taken from moonvy_list_layers or moonvy_get_tree.");
 
 const maxDepthSchema = z
   .number()
@@ -22,12 +30,17 @@ const maxDepthSchema = z
 
 /** 随 UI 规格返回的使用说明。 */
 const IMPLEMENTATION_NOTES = [
+  "In compact output a node's final CSS is sharedStyles[styleRef] merged with its own css.",
+  "Map tokens.namedStyles and styleNames to the project's existing theme variables when they match.",
+  "childCount marks a subtree cut by maxDepth: request it with nodeId instead of raising the limits for the whole design.",
   "Prefer the returned exact CSS values over visual guessing.",
   "Layout numbers use source px; `units` describes the CSS length conversion. Mobile artboards default to rpx, e.g. a 375px artboard maps onto 750rpx (1px = 2rpx).",
   "Percentage line heights and gradient positions are ratios and are not multiplied by the px/rpx scale.",
   "relativeX/relativeY are relative to the parent layer; `coordinateSpace` tells whether they were already local.",
   "Spacing tokens are inferred from parent padding and positive gaps between siblings.",
-  "Use moonvy_download_asset for slice, snapshot or image-fill nodes.",
+  "Nodes with hasSlice are exported artwork: use moonvy_export_slices instead of rebuilding their children. Use moonvy_download_asset for snapshots and image fills.",
+  "image:unknown is a picture that was not marked as a slice in Moonvy, so no source file exists; pictures with hasSlice are unaffected. Use a placeholder, check moonvy_get_screenshot, and tell the user which layers need to be marked as slices if they are static artwork.",
+  "transform (rotate, flipH, flipV) is the raw design value and is not included in css.",
 ] as const;
 
 /** 设计稿读取工具。 */
@@ -56,14 +69,15 @@ export const registerDesignTools: ToolModule = (server, context) => {
       inputSchema: {
         url: designUrlSchema,
         frameId: frameIdSchema,
+        nodeId: scopeNodeIdSchema,
         maxNodes: maxNodesSchema,
         includeHidden: includeHiddenSchema,
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ url, frameId, maxNodes, includeHidden }) => {
+    tool(async ({ url, frameId, nodeId, maxNodes, includeHidden }) => {
       const { reader } = await loadDesign(context, url);
-      return reader.flatten({ frameId, maxNodes, includeHidden });
+      return reader.flatten({ frameId, nodeId, maxNodes, includeHidden });
     }),
   );
 
@@ -95,20 +109,30 @@ export const registerDesignTools: ToolModule = (server, context) => {
     {
       title: "Get Moonvy layer tree",
       description:
-        "Return the nested layer tree. Styles include exact values and CSS. Limit depth and node count to keep the model context compact.",
+        "Return the nested layer tree. Compact by default: exact CSS per node, with repeated CSS in sharedStyles (merge sharedStyles[styleRef] with css). Pass nodeId to read one subtree. Limit depth and node count to keep the model context compact.",
       inputSchema: {
         url: designUrlSchema,
         frameId: frameIdSchema,
-        withStyle: z.boolean().default(true).describe("Include the full style of every node."),
+        nodeId: scopeNodeIdSchema,
+        withStyle: z.boolean().default(true).describe("Include the style of every node."),
+        detail: detailSchema,
         maxDepth: maxDepthSchema,
         maxNodes: maxNodesSchema,
         includeHidden: includeHiddenSchema,
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ url, frameId, withStyle, maxDepth, maxNodes, includeHidden }) => {
+    tool(async ({ url, frameId, nodeId, withStyle, detail, maxDepth, maxNodes, includeHidden }) => {
       const { reader } = await loadDesign(context, url);
-      return reader.buildTree({ frameId, withStyle, maxDepth, maxNodes, includeHidden });
+      const tree = reader.buildTree({
+        frameId,
+        nodeId,
+        withStyle,
+        maxDepth,
+        maxNodes,
+        includeHidden,
+      });
+      return detail === "full" ? tree : compactTree(tree);
     }),
   );
 
@@ -117,11 +141,13 @@ export const registerDesignTools: ToolModule = (server, context) => {
     {
       title: "Extract Moonvy design tokens",
       description:
-        "Extract reusable colors, gradients, fonts, text metrics, radii, inferred spacing and shadows from a whole design.",
-      inputSchema: { url: designUrlSchema },
+        "Extract named styles and reusable colors, gradients, fonts, text metrics, radii, inferred spacing and shadows. Covers the whole design unless frameId or nodeId is given.",
+      inputSchema: { url: designUrlSchema, frameId: frameIdSchema, nodeId: scopeNodeIdSchema },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ url }) => (await loadDesign(context, url)).reader.extractTokens()),
+    tool(async ({ url, frameId, nodeId }) =>
+      (await loadDesign(context, url)).reader.extractTokens({ frameId, nodeId }),
+    ),
   );
 
   server.registerTool(
@@ -129,10 +155,11 @@ export const registerDesignTools: ToolModule = (server, context) => {
     {
       title: "Get frontend-ready Moonvy UI spec",
       description:
-        "Recommended for frontend development: return design metadata, design tokens and a styled layer tree in one response. Use frameId, maxDepth and maxNodes to control the response size.",
+        "Recommended for frontend development: return design metadata, design tokens and a styled layer tree in one response. Use nodeId, frameId, maxDepth and maxNodes to control the response size.",
       inputSchema: {
         url: designUrlSchema,
         frameId: frameIdSchema,
+        nodeId: scopeNodeIdSchema,
         maxDepth: z
           .number()
           .int()
@@ -147,14 +174,16 @@ export const registerDesignTools: ToolModule = (server, context) => {
           .max(TRAVERSAL_LIMITS.hardMaxNodes)
           .default(1_000)
           .describe("Maximum number of layers (default 1000)."),
+        detail: detailSchema,
         includeHidden: includeHiddenSchema,
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ url, frameId, maxDepth, maxNodes, includeHidden }) => {
+    tool(async ({ url, frameId, nodeId, maxDepth, maxNodes, detail, includeHidden }) => {
       const { design, reader } = await loadDesign(context, url);
       const tree = reader.buildTree({
         frameId,
+        nodeId,
         withStyle: true,
         maxDepth,
         maxNodes,
@@ -163,8 +192,8 @@ export const registerDesignTools: ToolModule = (server, context) => {
       return {
         source: design.ids,
         design: reader.extractDesignMeta(design.node),
-        tokens: reader.extractTokens(),
-        ...tree,
+        tokens: reader.extractTokens({ frameId, nodeId }),
+        ...(detail === "full" ? tree : compactTree(tree)),
         implementationNotes: IMPLEMENTATION_NOTES,
       };
     }),

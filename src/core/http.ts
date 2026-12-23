@@ -1,3 +1,4 @@
+import { RETRY_DELAYS_MS } from "../constants";
 import { MoonvyError, toErrorMessage } from "../errors";
 import { redactSecrets } from "../utils/redact";
 
@@ -48,8 +49,20 @@ export const assertAllowedDownloadUrl = (value: string): URL => {
   return url;
 };
 
-const isAbortError = (error: unknown): boolean =>
-  error instanceof Error && error.name === "AbortError";
+/** `AbortSignal.timeout()` 抛出 `TimeoutError`，部分运行时仍抛出 `AbortError`。 */
+const isTimeoutError = (error: unknown): boolean =>
+  error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+
+/** 把网络异常转为 `HTTP_ERROR`。 */
+const toRequestError = (
+  error: unknown,
+  { label, timeoutMs }: Pick<RequestInitEx, "label" | "timeoutMs">,
+): MoonvyError => {
+  const reason = isTimeoutError(error)
+    ? `timed out after ${timeoutMs} ms`
+    : `failed: ${redactSecrets(toErrorMessage(error))}`;
+  return new MoonvyError("HTTP_ERROR", `${label} ${reason}.`, { cause: error });
+};
 
 const exceedsLimit = (label: string, maxBytes: number): MoonvyError =>
   new MoonvyError("LIMIT_EXCEEDED", `${label} exceeds the configured limit of ${maxBytes} bytes.`);
@@ -89,11 +102,38 @@ const readBody = async (
   return bytes;
 };
 
-/** 发起请求并返回原始响应体。抛出 `HTTP_ERROR`、`LIMIT_EXCEEDED`。 */
+/** 限流与网关类错误通常很快恢复，其余状态码重试没有意义。 */
+const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
+
+/**
+ * 发起请求并返回原始响应体，临时性状态码会有限次重试。
+ * 本服务对月维只读，POST 也只用于查询，因此重试不会产生副作用。
+ * 抛出 `HTTP_ERROR`、`LIMIT_EXCEEDED`。
+ */
 export const requestBytes = async (
   url: string,
   init: RequestInitEx,
   fetchImpl: Fetch = globalThis.fetch,
+): Promise<BytesResponse> => {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await requestOnce(url, init, fetchImpl);
+    } catch (error) {
+      const delay = RETRY_DELAYS_MS[attempt];
+      const retryable =
+        error instanceof MoonvyError &&
+        error.status !== undefined &&
+        RETRYABLE_STATUSES.has(error.status);
+      if (!retryable || delay === undefined) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+};
+
+const requestOnce = async (
+  url: string,
+  init: RequestInitEx,
+  fetchImpl: Fetch,
 ): Promise<BytesResponse> => {
   let response: Response;
   try {
@@ -114,13 +154,7 @@ export const requestBytes = async (
       current = assertAllowedDownloadUrl(new URL(location, current).toString()).toString();
     }
   } catch (error) {
-    if (isAbortError(error)) {
-      throw new MoonvyError("HTTP_ERROR", `${init.label} timed out after ${init.timeoutMs} ms.`, {
-        cause: error,
-      });
-    }
-    const reason = redactSecrets(toErrorMessage(error));
-    throw new MoonvyError("HTTP_ERROR", `${init.label} failed: ${reason}.`, { cause: error });
+    throw toRequestError(error, init);
   }
 
   if (!response.ok) {
@@ -145,10 +179,17 @@ export const requestBytes = async (
     throw exceedsLimit(init.label, init.maxBytes);
   }
 
+  let bytes: Uint8Array;
+  try {
+    bytes = await readBody(response, init.maxBytes, init.label);
+  } catch (error) {
+    // 超时信号同样覆盖响应体读取；超限错误保持原样。
+    throw error instanceof MoonvyError ? error : toRequestError(error, init);
+  }
   return {
     status: response.status,
     contentType: response.headers.get("content-type") ?? "",
-    bytes: await readBody(response, init.maxBytes, init.label),
+    bytes,
   };
 };
 

@@ -21,6 +21,12 @@ export const DEFAULT_MAX_GENOME_UNCOMPRESSED_BYTES = 200 * 1024 * 1024;
 export const MAX_ASSET_BYTES = 100 * 1024 * 1024;
 /** API 请求超时。 */
 export const API_TIMEOUT_MS = 30_000;
+/** API 响应大小上限（字节）。 */
+export const MAX_API_RESPONSE_BYTES = 50 * 1024 * 1024;
+/** 遇到临时性状态码时的重试间隔，长度即重试次数。 */
+export const RETRY_DELAYS_MS = [500, 1_500] as const;
+/** 截图最长边的默认值与上限（像素）。 */
+export const SCREENSHOT_DIMENSION = { default: 1_024, max: 2_048 } as const;
 /** 下载超时。 */
 export const DOWNLOAD_TIMEOUT_MS = 60_000;
 
@@ -57,7 +63,7 @@ export const LISTING_LIMITS = {
 export const FOLDER_READ_LIMITS = {
   defaultConcurrency: 8,
   hardConcurrency: 8,
-  defaultMaxTotalNodes: 100_000,
+  defaultMaxTotalNodes: 2_000,
   hardMaxTotalNodes: 200_000,
 } as const;
 

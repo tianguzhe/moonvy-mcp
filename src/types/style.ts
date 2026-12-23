@@ -1,4 +1,5 @@
 import { DEFAULT_RPX_BASE_WIDTH } from "../constants";
+import type { JsonObject } from "./moonvy";
 
 /** 生成的 CSS 单位。 */
 export type CssUnit = "px" | "rpx";
@@ -116,6 +117,7 @@ export interface TypographyStyle {
   lineHeightUnit: string | null;
   letterSpacing: number | null;
   textAlign: string | null;
+  textDecoration: string | null;
   color: string | null;
   /** 全部文本段（多段富文本），CSS 取首段。 */
   segments?: TypographySegment[];
@@ -133,16 +135,20 @@ export interface TypographySegment {
 export interface NodeStyle {
   units: DesignUnits;
   layout: LayoutMetrics;
-  /** 可见填充的 CSS 值，按绘制顺序排列。 */
+  /** 可见填充的 CSS 值，按绘制顺序（从底到顶）排列。 */
   fills: string[];
   fillDetails: FillStyle[];
-  /** 非文本节点的第一个填充。 */
+  /** 非文本节点的 CSS 背景，多层时从顶到底。 */
   background: string | null;
   opacity: number;
   borderRadius: number | number[] | null;
   borders: BorderStyle[];
   effects: EffectStyle[];
   typography: TypographyStyle | null;
+  /** 关联的设计样式名；未关联或样式无名称时省略。 */
+  styleNames?: { fill?: string; text?: string; layer?: string };
+  /** 设计稿的原始变换（`rotate`、`flipH`、`flipV`），未换算进 CSS。 */
+  transform?: JsonObject;
   visible: boolean;
   clipContent: boolean | null;
   /** 可直接使用的 CSS 声明。 */
@@ -167,6 +173,10 @@ export interface LayerTreeNode extends LayoutMetrics {
   name: string;
   type: string;
   text?: string;
+  /** 已标记为切图，可直接导出。 */
+  hasSlice?: true;
+  /** 组件实例对应的组件名。 */
+  component?: string;
   style?: NodeStyle;
   children?: LayerTreeNode[];
   /** 子树被截断时存在，值为子节点数量。 */
@@ -187,9 +197,19 @@ export interface LineHeightDetail {
   css: string | null;
 }
 
-/** 整张设计稿汇总出的设计 Token。 */
+/** 设计稿中带名称的共享样式。 */
+export interface NamedStyle {
+  kind: "fill" | "text" | "layer";
+  name: string;
+  css: Record<string, string>;
+  count: number;
+}
+
+/** 遍历范围内汇总出的设计 Token。 */
 export interface DesignTokens {
   units: DesignUnits;
+  /** 可对应到项目主题变量的样式名。 */
+  namedStyles: NamedStyle[];
   colorCounts: { value: string; count: number }[];
   fontSizeCounts: { value: number; count: number }[];
   spacingCounts: { value: number; count: number }[];
@@ -229,9 +249,15 @@ export interface DesignMeta {
   };
 }
 
-/** 图层遍历的公共选项。 */
-export interface TraversalOptions {
+/** 遍历范围。 */
+export interface ScopeOptions {
   frameId?: string | null;
+  /** 任意图层 ID，只遍历该子树；优先于 `frameId`。 */
+  nodeId?: string | null;
+}
+
+/** 图层遍历的公共选项。 */
+export interface TraversalOptions extends ScopeOptions {
   includeHidden?: boolean;
   maxNodes?: number;
 }

@@ -6,7 +6,13 @@ import { styleToCss } from "../../src/core/genome/style";
 import { inferDesignUnits } from "../../src/core/genome/units";
 import type { Genome, GenomeNode } from "../../src/types/moonvy";
 import type { UnitConfig } from "../../src/types/style";
-import { buttonGradient, nativeGenome, sampleGenome } from "../fixtures/genome";
+import {
+  buttonGradient,
+  nativeGenome,
+  sampleGenome,
+  sketchGenome,
+  SKETCH_IDS,
+} from "../fixtures/genome";
 
 const reader = (genome: unknown, unit: Partial<UnitConfig> = {}): GenomeReader =>
   createGenomeReader(genome, { cssUnit: "auto", rpxBaseWidth: 750, rpxScale: null, ...unit });
@@ -191,6 +197,120 @@ describe("extractNodeStyle", () => {
   });
 });
 
+describe("CSS validity", () => {
+  const solid = (r: number, g: number, b: number, opacity = 1) => ({
+    type: "color",
+    opacity,
+    color: { r, g, b },
+  });
+  const linear = {
+    type: "gradient",
+    gradient: { type: "linear", angle: 90, stops: [{ color: { r: 255, g: 0, b: 0 } }] },
+  };
+
+  it("only leaves a bare color in the last background layer", () => {
+    const { style } = styleForNode({
+      id: "n",
+      rect: { w: 10, h: 10 },
+      // 数组从底到顶，CSS 则从顶到底。
+      fills: [solid(255, 0, 0), linear, solid(0, 0, 255, 0.5)],
+    });
+    expect(style.css.background).toBe(
+      "linear-gradient(rgba(0, 0, 255, 0.5), rgba(0, 0, 255, 0.5)), linear-gradient(90deg, #ff0000), #ff0000",
+    );
+    expect(style.fills).toEqual([
+      "#ff0000",
+      "linear-gradient(90deg, #ff0000)",
+      "rgba(0, 0, 255, 0.5)",
+    ]);
+  });
+
+  it("clips gradient fills to text and never emits them as a color", () => {
+    const text = (fill: object) =>
+      styleForNode({
+        id: "t",
+        type: "text",
+        rect: { w: 10, h: 10 },
+        textbox: { text: "a", segments: [{ fontSize: 12, fills: [fill] }] },
+      }).style.css;
+    expect(text(linear)).toMatchObject({
+      background: "linear-gradient(90deg, #ff0000)",
+      backgroundClip: "text",
+      WebkitBackgroundClip: "text",
+      color: "transparent",
+    });
+    expect(text({ type: "image", imageHash: "h" }).color).toBeUndefined();
+    expect(text(solid(255, 0, 0)).color).toBe("#ff0000");
+  });
+
+  it.each(["filterBackdropBlur", "backgroundBlur", "BACKGROUND_BLUR"])(
+    "maps a %s effect to backdrop-filter",
+    (type) => {
+      const { style } = styleForNode({
+        id: "n",
+        rect: { w: 10, h: 10 },
+        effects: [{ type, blur: 20 }],
+      });
+      expect(style.css.backdropFilter).toBe("blur(40rpx)");
+      expect(style.css.boxShadow).toBeUndefined();
+      expect(style.effects[0]?.css).toBe("blur(40rpx)");
+    },
+  );
+});
+
+describe("Sketch designs", () => {
+  const r = reader(sketchGenome);
+  const styleOf = (id: string) => {
+    const found = r.findNode(id);
+    if (!found) throw new Error(`missing ${id}`);
+    return r.extractNodeStyle(found.node, found.parent);
+  };
+
+  it("paints later fills above earlier ones", () => {
+    expect(styleOf(SKETCH_IDS.button).css.background).toBe(
+      "linear-gradient(270deg, #fd7524 0%, #ff3636 100%), #fe582d",
+    );
+  });
+
+  it("maps inset shadows, blurs, style names and transforms", () => {
+    const style = styleOf(SKETCH_IDS.button);
+    expect(style.css).toMatchObject({
+      boxShadow: "inset 0rpx 0rpx 1rpx 0rpx #ffffff",
+      backdropFilter: "blur(32rpx)",
+      filter: "blur(11rpx)",
+    });
+    expect(style.styleNames).toEqual({ layer: "Theme Gradient" });
+    expect(style.transform).toEqual({ rotate: -90 });
+    expect(r.extractTokens().namedStyles).toMatchObject([
+      { kind: "layer", name: "Theme Gradient", count: 1 },
+    ]);
+  });
+
+  it("derives the font weight, decoration and segment text", () => {
+    const style = styleOf(SKETCH_IDS.title);
+    expect(style.css).toMatchObject({ fontWeight: "800", textDecoration: "underline" });
+    expect(style.typography?.segments).toMatchObject([
+      { text: "Ep.1", fontWeight: 800, color: "#ff0000" },
+      { text: " | 36", fontWeight: 800, color: "#000000" },
+    ]);
+  });
+
+  it("flags image fills whose source is missing", () => {
+    const style = styleOf(SKETCH_IDS.cover);
+    expect(style.fills).toEqual(["image:unknown"]);
+    expect(style.css.background).toBeUndefined();
+  });
+
+  it("honors blend.visible", () => {
+    expect(r.flatten().nodes.map((node) => node.id)).not.toContain(SKETCH_IDS.hidden);
+  });
+
+  it("exposes slices and component names in the tree", () => {
+    const icon = r.buildTree().tree[0]?.children?.find((node) => node.id === SKETCH_IDS.icon);
+    expect(icon).toMatchObject({ hasSlice: true, component: "video/play" });
+  });
+});
+
 describe("line heights", () => {
   const textNode = (lineHeight: unknown): GenomeNode => ({
     id: "text",
@@ -357,5 +477,82 @@ describe("traversal", () => {
         .nodes.map((node) => node.id),
     ).toEqual(["f", "c"]);
     expect(reader(hidden).flatten({ includeHidden: true }).nodes).toHaveLength(4);
+  });
+
+  it("excludes descendants of hidden layers, matching the tree", () => {
+    const r = reader({
+      pages: [
+        {
+          id: "f",
+          rect: { w: 375, h: 812 },
+          children: [{ id: "a", visible: false, children: [{ id: "a1" }] }, { id: "b" }],
+        },
+      ],
+    });
+    expect(r.flatten().nodes.map((node) => node.id)).toEqual(["f", "b"]);
+    expect(r.flatten({ includeHidden: true }).nodes.map((node) => node.id)).toEqual([
+      "f",
+      "a",
+      "a1",
+      "b",
+    ]);
+  });
+
+  it("scopes traversal and tokens to a nested layer", () => {
+    const r = reader(sampleGenome);
+    const scoped = r.buildTree({ nodeId: "1:2" });
+    expect(scoped.nodeCount).toBe(3);
+    expect(scoped.tree[0]).toMatchObject({ id: "1:2", relativeX: 16, relativeY: 100 });
+    expect(r.flatten({ nodeId: "1:4" }).nodes.map((node) => node.id)).toEqual(["1:4"]);
+    expect(r.extractTokens({ nodeId: "1:4" }).colors).toEqual(["#1677ff"]);
+    expect(r.extractTokens().colors.length).toBeGreaterThan(1);
+    expect(() => r.buildTree({ nodeId: "9:9" })).toThrowError(/Node 9:9 was not found/);
+  });
+
+  it("keeps the names of linked styles", () => {
+    const r = reader({
+      styles: {
+        fillStyles: [
+          {
+            id: "F1",
+            name: "Brand/Primary",
+            data: [{ type: "color", color: { r: 255, g: 0, b: 0 } }],
+          },
+        ],
+        textStyles: [{ id: "T1", name: "Heading/H1", data: { fontSize: 20, fontWeight: 600 } }],
+      },
+      pages: [
+        {
+          id: "f",
+          rect: { w: 1440, h: 900 },
+          children: [
+            { id: "a", fillLink: "F1" },
+            { id: "b", fillLink: "F1" },
+            { id: "c", type: "text", textLink: "T1", textbox: { text: "x" } },
+          ],
+        },
+      ],
+    });
+    expect(r.buildTree().tree[0]?.children?.map((node) => node.style?.styleNames)).toEqual([
+      { fill: "Brand/Primary" },
+      { fill: "Brand/Primary" },
+      { text: "Heading/H1" },
+    ]);
+    expect(r.extractTokens().namedStyles).toEqual([
+      { kind: "fill", name: "Brand/Primary", css: { background: "#ff0000" }, count: 2 },
+      { kind: "text", name: "Heading/H1", css: { fontSize: "20px", fontWeight: "600" }, count: 1 },
+    ]);
+  });
+
+  it("reports gradient text as a gradient token", () => {
+    const gradient = { type: "gradient", gradient: buttonGradient };
+    const { design } = styleForNode({
+      id: "t",
+      type: "text",
+      textbox: { text: "a", segments: [{ fills: [gradient] }] },
+    });
+    const tokens = reader(design).extractTokens();
+    expect(tokens.colors).toEqual([]);
+    expect(tokens.gradients).toHaveLength(1);
   });
 });

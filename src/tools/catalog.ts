@@ -2,10 +2,18 @@ import { z } from "zod";
 
 import { TRAVERSAL_LIMITS } from "../constants";
 import { searchCatalog, syncCatalog } from "../core/catalog";
+import { compactTree } from "../core/genome/compact";
 import { MoonvyError } from "../errors";
 import { loadDesign } from "./load";
 import { tool } from "./response";
-import { designUrlSchema, frameIdSchema, listingLimitSchema, maxApiPagesSchema } from "./schemas";
+import {
+  designUrlSchema,
+  detailSchema,
+  frameIdSchema,
+  listingLimitSchema,
+  maxApiPagesSchema,
+  scopeNodeIdSchema,
+} from "./schemas";
 import type { ToolModule } from "./types";
 
 const workspaceDirSchema = z
@@ -74,13 +82,15 @@ export const registerCatalogTools: ToolModule = (server, context) => {
         name: z.string().min(1).describe("Design name or alias from the catalog."),
         workspaceDir: workspaceDirSchema,
         frameId: frameIdSchema,
+        nodeId: scopeNodeIdSchema,
         withStyle: z.boolean().default(true),
+        detail: detailSchema,
         maxDepth: z.number().int().min(0).max(TRAVERSAL_LIMITS.hardMaxDepth).default(8),
         maxNodes: z.number().int().min(1).max(TRAVERSAL_LIMITS.hardMaxNodes).default(2_000),
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ name, workspaceDir, frameId, withStyle, maxDepth, maxNodes }) => {
+    tool(async ({ name, workspaceDir, frameId, nodeId, withStyle, detail, maxDepth, maxNodes }) => {
       const matches = await searchCatalog(workspaceDir, name, 20);
       const top = matches[0];
       if (!top) return { status: "not_found", name, candidates: [] };
@@ -99,10 +109,11 @@ export const registerCatalogTools: ToolModule = (server, context) => {
       }
       if (!top.url) throw new MoonvyError("NOT_FOUND", `Catalog entry ${top.name} has no URL.`);
       const { reader } = await loadDesign(context, top.url);
+      const tree = reader.buildTree({ frameId, nodeId, withStyle, maxDepth, maxNodes });
       return {
         status: "ok",
         design: { id: top.id, name: top.name, url: top.url },
-        ...reader.buildTree({ frameId, withStyle, maxDepth, maxNodes }),
+        ...(detail === "full" ? tree : compactTree(tree)),
       };
     }),
   );

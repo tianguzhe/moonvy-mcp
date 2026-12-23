@@ -25,7 +25,7 @@
 │   design.ts         get_design、list_layers、get_node_style  │
 │                     get_tree、extract_tokens、get_ui_spec    │
 │   assets.ts         list_slices、export_slices、             │
-│                     download_asset                           │
+│                     download_asset、get_screenshot          │
 │   cache.ts          clear_cache                              │
 │   response.ts       ok / fail 结果包装                       │
 ├─────────────────────────────────────────────────────────────┤
@@ -39,8 +39,10 @@
 │     fill.ts           颜色、渐变 → CSS                       │
 │     layout.ts         矩形与父子相对坐标                      │
 │     units.ts          px / rpx 单位换算                      │
+│     compact.ts       精简图层树、提取重复样式               │
 │   slices.ts         切图导出（sharp、pdf-lib、@jsquash/jxl）  │
 │   assets.ts         单个资源下载                              │
+│   screenshot.ts     截图下载与缩放                          │
 │   http.ts           带超时与大小上限的 HTTP 请求              │
 │   cache.ts          带 TTL 和容量上限的内存缓存               │
 │   url.ts             月维链接解析                             │

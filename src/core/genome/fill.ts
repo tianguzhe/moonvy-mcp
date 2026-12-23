@@ -114,6 +114,14 @@ const gradientStopToCss = (
     .join(" ");
 };
 
+/**
+ * Sketch 来源中未标切图的图片填充只剩透明度等字段，没有源文件；已标切图的图层不受影响。
+ * 保留占位，提示此处原本是图片。
+ */
+const isUntypedImage = (fill: JsonObject): boolean =>
+  Object.keys(fill).length > 0 &&
+  Object.keys(fill).every((key) => key === "opacity" || key === "visible");
+
 /** 单个填充的 CSS 值，不可见或无法识别时返回 null。 */
 export const fillToCss = (fill: unknown): string | null => {
   if (!isRecord(fill) || fill.visible === false) return null;
@@ -168,7 +176,7 @@ export const fillToCss = (fill: unknown): string | null => {
 
   if (fill.type === "color" || fill.color) return colorToCss(fill.color ?? fill, opacity);
 
-  if (fill.type === "image" || fill.imageHash || fill.hash) {
+  if (fill.type === "image" || fill.imageHash || fill.hash || isUntypedImage(fill)) {
     return `image:${stringify(fill.imageHash ?? fill.hash ?? fill.id, "unknown")}`;
   }
   return null;
@@ -204,7 +212,7 @@ export const normalizeFillDetail = (fill: unknown): FillStyle => {
     };
   }
 
-  if (record.type === "image" || record.imageHash || record.hash) {
+  if (record.type === "image" || record.imageHash || record.hash || isUntypedImage(record)) {
     return {
       type: "image",
       opacity: roundTo(record.opacity ?? 1) ?? 1,

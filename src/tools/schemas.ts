@@ -25,6 +25,21 @@ export const frameIdSchema = z
     "Optional frame (artboard) ID from moonvy_get_design; restricts the scope to that frame.",
   );
 
+export const scopeNodeIdSchema = z
+  .string()
+  .min(1)
+  .optional()
+  .describe(
+    "Optional layer ID; restricts the scope to that layer's subtree and takes precedence over frameId.",
+  );
+
+export const detailSchema = z
+  .enum(["compact", "full"])
+  .default("compact")
+  .describe(
+    "compact (default): CSS per node, repeated CSS hoisted into sharedStyles and referenced by styleRef. full: every raw style field, roughly 5-10x larger.",
+  );
+
 export const maxNodesSchema = z
   .number()
   .int()
