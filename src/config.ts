@@ -45,7 +45,7 @@ const resolveApiBase = (env: Environment): string => {
   } catch {
     return DEFAULT_API_BASE;
   }
-  const official = url.hostname === "global-api.moonvy.com";
+  const official = ["api.moonvy.com", "global-api.moonvy.com"].includes(url.hostname);
   const allowCustom = ["1", "true", "yes"].includes(
     (env.MOONVY_ALLOW_CUSTOM_API ?? "").trim().toLowerCase(),
   );

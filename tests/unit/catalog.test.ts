@@ -108,7 +108,7 @@ describe("catalog", () => {
 describe("security boundaries", () => {
   it("locks api base to official https unless explicitly allowed", () => {
     expect(loadConfig({ MOONVY_API_BASE: "https://evil.example/v2" }).apiBase).toContain(
-      "global-api.moonvy.com",
+      "api.moonvy.com",
     );
     expect(loadConfig({ MOONVY_API_BASE: "http://global-api.moonvy.com/v2" }).apiBase).toContain(
       "https://",

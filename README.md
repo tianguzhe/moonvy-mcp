@@ -28,7 +28,10 @@ Cursor / Claude Desktop / Cherry Studio（`mcpServers` JSON）：
     "moonvy": {
       "command": "bun",
       "args": ["/path/to/moonvy-mcp-final/dist/index.js"],
-      "env": { "MOONVY_TOKEN": "<your-token>" }
+      "env": {
+        "MOONVY_TOKEN": "<your-token>",
+        "MOONVY_CLIENT_ID": "<window-client-id>"
+      }
     }
   }
 }
@@ -40,7 +43,7 @@ Codex（`~/.codex/config.toml`）：
 [mcp_servers.moonvy]
 command = "bun"
 args = ["/path/to/moonvy-mcp-final/dist/index.js"]
-env = { MOONVY_TOKEN = "<your-token>" }
+env = { MOONVY_TOKEN = "<your-token>", MOONVY_CLIENT_ID = "<window-client-id>" }
 tool_timeout_sec = 180
 ```
 
@@ -82,7 +85,7 @@ tool_timeout_sec = 180
 | `MOONVY_TOKEN`                         | 是   | 月维访问令牌（手动填）                                                                                |
 | `MOONVY_CLIENT_ID`                     | 否   | 网页端客户端标识。API 要求 `x-client-id` 时，从 `window.app?.api?.$options?.clientId` 复制            |
 | `MOONVY_ENV_FILE`                      | 否   | 显式指定要加载的 env 文件；默认不加载 cwd `.env`                                                      |
-| `MOONVY_API_BASE`                      | 否   | 默认 `https://global-api.moonvy.com/v2`；非官方域名需同时设 `MOONVY_ALLOW_CUSTOM_API=1`，且必须 https |
+| `MOONVY_API_BASE`                      | 否   | 默认 `https://api.moonvy.com`；也接受旧版 `global-api.moonvy.com`，自定义域名需同时设 `MOONVY_ALLOW_CUSTOM_API=1` |
 | `MOONVY_CSS_UNIT`                      | 否   | `auto`（默认）/ `px` / `rpx`；≤750px 画板自动 rpx                                                     |
 | `MOONVY_RPX_BASE_WIDTH`                | 否   | 默认 750                                                                                              |
 | `MOONVY_RPX_SCALE`                     | 否   | 固定 `1px = N rpx` 系数                                                                               |

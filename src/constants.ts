@@ -4,8 +4,8 @@ import pkg from "../package.json";
 export const SERVER_NAME: string = pkg.name;
 export const SERVER_VERSION: string = pkg.version;
 
-/** 月维 API 地址，可用 `MOONVY_API_BASE` 覆盖。 */
-export const DEFAULT_API_BASE = "https://global-api.moonvy.com/v2";
+/** 月维网页端 API 地址，可用 `MOONVY_API_BASE` 覆盖。 */
+export const DEFAULT_API_BASE = "https://api.moonvy.com";
 /** 月维站点地址。 */
 export const MOONVY_SITE_ORIGIN = "https://moonvy.com";
 
