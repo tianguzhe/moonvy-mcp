@@ -98,6 +98,62 @@ describe("catalog", () => {
     ).toBe("https://moonvy.com/project/p1");
   });
 
+  describe("re-sync", () => {
+    const PROJECT = "https://moonvy.com/project/p1";
+    const [home, login] = nodes as [(typeof nodes)[0], (typeof nodes)[0]];
+    const catalogPath = () => join(dir, ".moonvy-mcp", "catalog.json");
+    const readDesigns = async () =>
+      JSON.parse(await readFile(catalogPath(), "utf8")).designs as {
+        id: string;
+        aliases: string[];
+        tags: string[];
+      }[];
+    /** 首次同步后给首页加上用户维护的别名和标签。 */
+    const syncWithAlias = async () => {
+      await syncCatalog(dir, PROJECT, [home, login]);
+      const catalog = JSON.parse(await readFile(catalogPath(), "utf8"));
+      Object.assign(catalog.designs[0], { aliases: ["home"], tags: ["core"] });
+      await writeFile(catalogPath(), JSON.stringify(catalog));
+    };
+
+    it("does not copy aliases onto another design with the same name", async () => {
+      await syncWithAlias();
+      await syncCatalog(dir, PROJECT, [home, { ...home, id: "f3", url: `${PROJECT}/d1/f3` }]);
+      expect(await readDesigns()).toMatchObject([
+        { id: "f1", aliases: ["home"], tags: ["core"] },
+        { id: "f3", aliases: [], tags: [] },
+      ]);
+    });
+
+    it("carries aliases over when a design was re-uploaded under a new ID", async () => {
+      await syncWithAlias();
+      await syncCatalog(dir, PROJECT, [{ ...home, id: "f3", url: `${PROJECT}/d1/f3` }]);
+      expect(await readDesigns()).toMatchObject([{ id: "f3", aliases: ["home"], tags: ["core"] }]);
+    });
+
+    it("keeps unseen designs only when the listing was truncated", async () => {
+      await syncWithAlias();
+      const partial = await syncCatalog(dir, PROJECT, [login], ["design"], { truncated: true });
+      expect(partial).toMatchObject({ count: 2, retained: 1 });
+      expect(await readDesigns()).toMatchObject([{ id: "f2" }, { id: "f1", aliases: ["home"] }]);
+
+      const complete = await syncCatalog(dir, PROJECT, [login]);
+      expect(complete).toMatchObject({ count: 1, retained: 0 });
+    });
+
+    it.each(["{broken", '{"designs":{}}'])(
+      "refuses to overwrite a damaged catalog",
+      async (raw) => {
+        await syncWithAlias();
+        await writeFile(catalogPath(), raw);
+        await expect(syncCatalog(dir, PROJECT, nodes)).rejects.toMatchObject({
+          code: "DECODE_ERROR",
+        });
+        expect(await readFile(catalogPath(), "utf8")).toBe(raw);
+      },
+    );
+  });
+
   it("rejects relative workspaceDir", async () => {
     await expect(
       syncCatalog("relative/path", "https://moonvy.com/project/p1", nodes),

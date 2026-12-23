@@ -1,5 +1,6 @@
 import type { JsonObject } from "../../types/moonvy";
 import type { LayerTree, LayerTreeNode, NodeStyle } from "../../types/style";
+import { FLOW_TOLERANCE, inferContainerFlow, type ContainerFlow, type Flow } from "./flow";
 import { toNativeLength, toNativeStyle } from "./native";
 import { cssLength } from "./units";
 
@@ -10,6 +11,22 @@ export interface CompactSegment {
   fontSize: string | number | null;
   fontWeight: string | number | null;
   color: string | null;
+}
+
+type Length = string | number;
+
+/** 由坐标推断的行列布局，长度已换算为输出单位。 */
+export interface CompactLayout {
+  mode: Flow["mode"];
+  /** 间距一致时为单值，否则用 `gaps` 逐个列出；只有一项时都省略。 */
+  gap?: Length;
+  gaps?: Length[];
+  align?: Flow["align"];
+  justify?: ContainerFlow["justify"];
+  /** 上、右、下、左。 */
+  padding?: Length[];
+  /** 视觉顺序：数字为 `children` 下标，对象为需要自行添加的分组容器。 */
+  items: (number | CompactLayout)[];
 }
 
 /** 精简后的图层节点，只保留实现界面所需的信息。 */
@@ -29,6 +46,8 @@ export interface CompactNode {
   styleRef?: string;
   /** 设计稿中的样式名，如 `Brand/Primary`。 */
   styleNames?: { fill?: string; text?: string; layer?: string };
+  /** 仅在子图层明确构成行或列时返回。 */
+  layout?: CompactLayout;
   hasSlice?: true;
   component?: string;
   /** 原始变换，未换算进样式。 */
@@ -82,6 +101,23 @@ const geometryOf = (style: NodeStyle): Pick<CompactNode, "css" | "frame"> => {
       width: length(layout.width),
       height: length(layout.height),
     },
+  };
+};
+
+const layoutOf = (flow: ContainerFlow | Flow, style: NodeStyle): CompactLayout => {
+  const length = (value: number): Length =>
+    (isNative(style) ? toNativeLength(value, style.units.scale) : cssLength(value, style.units)) ??
+    0;
+  const { mode, gaps, align, items } = flow;
+  const even = Math.max(...gaps) - Math.min(...gaps) <= FLOW_TOLERANCE;
+  const average = gaps.reduce((total, gap) => total + gap, 0) / gaps.length;
+  return {
+    mode,
+    ...(gaps.length === 0 ? {} : even ? { gap: length(average) } : { gaps: gaps.map(length) }),
+    ...(align ? { align } : {}),
+    ...("justify" in flow && flow.justify ? { justify: flow.justify } : {}),
+    ...("padding" in flow && flow.padding ? { padding: flow.padding.map(length) } : {}),
+    items: items.map((item) => (typeof item === "number" ? item : layoutOf(item, style))),
   };
 };
 
@@ -147,6 +183,8 @@ export const compactTree = ({ tree, ...summary }: LayerTree): CompactTree => {
 
     if (node.style) {
       applyStyle(output, node, node.style);
+      const flow = inferContainerFlow(node);
+      if (flow) output.layout = layoutOf(flow, node.style);
     } else {
       output.relativeX = node.relativeX;
       output.relativeY = node.relativeY;

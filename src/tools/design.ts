@@ -32,16 +32,17 @@ const maxDepthSchema = z
 
 /** 仅适用于 CSS 输出的说明。 */
 const WEB_NOTES = [
-  "In compact output every node except the artboard is position: absolute inside its parent (left/top are parent-relative); prefer flex or grid when children clearly form a row or column.",
+  "In compact output every node except the artboard is position: absolute inside its parent (left/top are parent-relative). Where layout is present, build that container with flex instead.",
   "In compact output a node's final CSS is sharedStyles[styleRef] merged with its own css.",
   "Layout numbers use source px; `units` describes the CSS length conversion. Mobile artboards default to rpx, e.g. a 375px artboard maps onto 750rpx (1px = 2rpx).",
+  "borderImage carries a gradient stroke and ignores borderRadius; for rounded corners draw the ring with a masked pseudo-element instead.",
   "Percentage line heights and gradient positions are ratios and are not multiplied by the px/rpx scale.",
 ] as const;
 
 /** 仅适用于 Android / iOS 输出的说明。 */
 const NATIVE_NOTES = [
   "frame, style and sharedStyles are already in dp (Android) or pt (iOS); use sp for Android font sizes. frame is relative to the parent layer. A node's final style is sharedStyles[styleRef] or its own style.",
-  "Prefer Row/Column, HStack/VStack or constraints when children clearly form a row or column; do not hard-code every frame.",
+  "Where layout is present, use Row/Column, HStack/VStack or constraints instead of hard-coding frames.",
   "Token lists such as fontSizes, radii and spacing are source px: multiply by units.scale.",
   "Colors are #rrggbb or rgba(r, g, b, alpha 0-1). Android ARGB literals put alpha first. fills are ordered bottom to top.",
   "Gradient from/to are unit points of the layer (0,0 top left to 1,1 bottom right), matching SwiftUI startPoint/endPoint; multiply by the size for Compose offsets.",
@@ -52,8 +53,9 @@ const NATIVE_NOTES = [
 
 /** 随 UI 规格返回的使用说明。 */
 const COMMON_NOTES = [
+  "layout is inferred from geometry. items lists children in visual order by 0-based index; a nested object is a wrapper to add yourself; children missing from items are backgrounds filling the container. gap is uniform, gaps lists each one; padding is top, right, bottom, left. A very large gap usually means space-between. A single item with justify center is a button or tag: size it with padding rather than a fixed width so other text lengths fit. No layout means layers overlap or the arrangement is unclear: check the coordinates and screenshot.",
   "Map tokens.namedStyles and styleNames to the project's existing theme variables when they match.",
-  "childCount marks a subtree cut by maxDepth: request it with nodeId instead of raising the limits for the whole design.",
+  "childCount is the total number of children when some were left out by maxDepth, maxNodes or because the layer is an exportable slice. Request that layer with nodeId instead of raising the limits; a hasSlice layer usually only needs exporting.",
   "Prefer the returned exact values over visual guessing.",
   "relativeX/relativeY are relative to the parent layer; `coordinateSpace` tells whether they were already local.",
   "Spacing tokens are inferred from parent padding and positive gaps between siblings.",
@@ -174,6 +176,7 @@ export const registerDesignTools: ToolModule = (server, context) => {
           maxDepth,
           maxNodes,
           includeHidden,
+          collapseSlices: detail === "compact",
         });
         return detail === "full" ? tree : compactTree(tree);
       },
@@ -238,6 +241,7 @@ export const registerDesignTools: ToolModule = (server, context) => {
         maxDepth,
         maxNodes,
         includeHidden,
+        collapseSlices: detail === "compact",
       });
       return {
         source: design.ids,

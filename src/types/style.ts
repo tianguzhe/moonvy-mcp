@@ -102,7 +102,7 @@ export interface BorderStyle {
   cssUnit: CssUnit;
   position: string | null;
   style: string | null;
-  /** 简写，如 `1px solid #1677ff`。 */
+  /** 简写，如 `1px solid #1677ff`；渐变和图片描边无法用简写表达，为 null。 */
   css: string | null;
 }
 
@@ -199,7 +199,7 @@ export interface LayerTreeNode extends LayoutMetrics {
   component?: string;
   style?: NodeStyle;
   children?: LayerTreeNode[];
-  /** 子树被截断时存在，值为子节点数量。 */
+  /** 有子图层未返回时存在（深度、数量限制或切图折叠），值为子图层总数。 */
   childCount?: number;
 }
 
@@ -289,6 +289,8 @@ export interface TraversalOptions extends ScopeOptions {
 export interface TreeOptions extends TraversalOptions {
   withStyle?: boolean;
   maxDepth?: number;
+  /** 不展开切图内部的图形；含文字或嵌套切图的除外。 */
+  collapseSlices?: boolean;
 }
 
 export const DEFAULT_UNIT_CONFIG: UnitConfig = {

@@ -392,6 +392,29 @@ describe("line heights", () => {
     expect(tokens.lineHeightDetails.some((t) => t.unit === "px" && t.css === "300rpx")).toBe(true);
   });
 
+  it("emits valid CSS for gradient strokes and none for image strokes", () => {
+    const stroke = (fill: object) =>
+      styleForNode(
+        { id: "border", strokes: [{ w: 1, align: "inside", fills: [fill] }] },
+        { cssUnit: "px" },
+      ).style;
+    const stops = [
+      { color: { r: 255, g: 0, b: 0 }, position: 0 },
+      { color: { r: 0, g: 0, b: 255 }, position: 1 },
+    ];
+    const gradient = stroke({ type: "gradient", gradient: { type: "linear", angle: 90, stops } });
+    expect(gradient.css).toMatchObject({
+      border: "1px solid transparent",
+      borderImage: "linear-gradient(90deg, #ff0000 0%, #0000ff 100%) 1",
+      boxSizing: "border-box",
+    });
+    expect(gradient.borders[0]?.css).toBeNull();
+
+    const image = stroke({ type: "image", imageHash: "img" });
+    expect(image.css).not.toHaveProperty("border");
+    expect(image.css).not.toHaveProperty("borderImage");
+  });
+
   it("uses border-box only for inside strokes", () => {
     for (const align of ["inside", "outside", "center"]) {
       const { style } = styleForNode({
@@ -554,5 +577,70 @@ describe("traversal", () => {
     const tokens = reader(design).extractTokens();
     expect(tokens.colors).toEqual([]);
     expect(tokens.gradients).toHaveLength(1);
+  });
+});
+
+describe("buildTree limits", () => {
+  const layer = (id: string, children: object[] = [], extra: object = {}) => ({
+    id,
+    name: id,
+    type: "group",
+    rect: { x: 0, y: 0, w: 10, h: 10 },
+    children,
+    ...extra,
+  });
+  const text = (id: string, extra: object = {}) =>
+    layer(id, [], { type: "text", textbox: { text: id }, ...extra });
+  const slices = { base: { id: "hash", ratio: 2 } };
+  const read = (...children: object[]) => reader({ pages: [layer("page", children)] });
+
+  it("keeps every top-level section and marks cut subtrees when maxNodes is hit", () => {
+    const sections = ["a", "b", "c"].map((id) => layer(id, [layer(`${id}1`), layer(`${id}2`)]));
+    const result = read(...sections).buildTree({ maxNodes: 5 });
+    expect(result).toMatchObject({ nodeCount: 5, truncated: true });
+    const [a, b, c] = result.tree[0]?.children ?? [];
+    expect(a).toMatchObject({ id: "a", childCount: 2, children: [{ id: "a1" }] });
+    expect(b).toMatchObject({ id: "b", childCount: 2 });
+    expect(c).toMatchObject({ id: "c", childCount: 2 });
+    expect(b).not.toHaveProperty("children");
+  });
+
+  it("is not truncated when the design fits exactly and omits childCount", () => {
+    const result = read(layer("a", [layer("a1")])).buildTree({ maxNodes: 3 });
+    expect(result).toMatchObject({ nodeCount: 3, truncated: false });
+    expect(result.tree[0]?.children?.[0]).not.toHaveProperty("childCount");
+  });
+
+  it("does not count hidden children", () => {
+    const hidden = { visible: false };
+    const r = read(
+      layer("a", [layer("a1", [], hidden)]),
+      layer("b", [layer("b1"), text("b2", hidden)]),
+    );
+    const children = r.buildTree({ maxDepth: 1 }).tree[0]?.children;
+    expect(children?.[0]).not.toHaveProperty("childCount");
+    expect(children?.[1]?.childCount).toBe(1);
+    expect(
+      r.buildTree({ maxDepth: 1, includeHidden: true }).tree[0]?.children?.[1]?.childCount,
+    ).toBe(2);
+  });
+
+  it("collapses artwork inside slices but keeps text and nested slices", () => {
+    const r = read(
+      layer("icon", [layer("path"), text("off", { visible: false })], { slices }),
+      layer("banner", [text("title")], { slices }),
+      layer("group", [layer("wrap", [layer("nested", [], { slices })])], { slices }),
+    );
+    const children = r.buildTree({ collapseSlices: true }).tree[0]?.children ?? [];
+    expect(children[0]).toMatchObject({ id: "icon", hasSlice: true, childCount: 1 });
+    expect(children[0]).not.toHaveProperty("children");
+    expect(children[1]?.children).toMatchObject([{ text: "title" }]);
+    expect(children[2]?.children?.[0]?.children).toMatchObject([{ id: "nested" }]);
+
+    expect(r.buildTree().tree[0]?.children?.[0]?.children).toHaveLength(1);
+    // 明确请求该图层时仍可展开。
+    expect(r.buildTree({ nodeId: "icon", collapseSlices: true }).tree[0]?.children).toMatchObject([
+      { id: "path" },
+    ]);
   });
 });

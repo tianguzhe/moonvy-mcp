@@ -3,6 +3,11 @@
 ## Unreleased
 
 - **返回结构变更**：`moonvy_get_tree` / `moonvy_get_ui_spec` / `moonvy_get_tree_by_name` 默认返回精简树，重复样式提取到 `sharedStyles`；传 `detail: "full"` 恢复原结构
+- 精简树新增 `layout`：从坐标推断行列、间距、对齐和内边距，可嵌套；底色上的单个内容（按钮、标签）给出内边距和居中方式；图层重叠、旋转或排列不明确时不返回
+- **返回结构变更**：精简树不再展开切图内部的图形，只返回 `childCount`；含文字或嵌套切图的除外，用 `nodeId` 或 `detail: "full"` 可查看
+- 图层树超出 `maxNodes` 时改为优先保留浅层，并在不完整的图层上标注 `childCount`，不再丢失页面后半部分；`childCount` 不再计入隐藏图层
+- 修复渐变描边生成无效 CSS，改用 `borderImage`；图片描边不再输出 `border`
+- 修复 `moonvy_sync_project` 把别名复制给同名设计稿、列表截断时丢失未扫描到的设计稿、覆盖损坏的 `catalog.json`
 - `moonvy_get_folder_layers` 的 `maxTotalNodes` 默认值从 100000 降至 2000，额度用完后不再下载剩余文件
 - 新增 `moonvy_get_screenshot`，直接返回图片（共 18 工具）
 - 支持 Android / iOS：`platform` 参数与 `MOONVY_PLATFORM` 返回 dp / pt 结构化样式，切图按 `drawable-*` 目录或 `@2x` / `@3x` 导出

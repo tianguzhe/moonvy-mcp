@@ -197,6 +197,9 @@ const extractTypography = (node: GenomeNode, genome: Genome): TypographyStyle | 
   };
 };
 
+const isGradient = (value: string): boolean => value.includes("gradient(");
+const isImage = (value: string): boolean => value.startsWith("image:");
+
 /** 提取可见描边及其 CSS 简写。 */
 const extractBorders = (node: GenomeNode, units: DesignUnits): BorderStyle[] =>
   asArray(node.strokes ?? node.borders).flatMap((stroke) => {
@@ -219,8 +222,9 @@ const extractBorders = (node: GenomeNode, units: DesignUnits): BorderStyle[] =>
         position:
           getString(stroke.align) ?? getString(stroke.position) ?? getString(node.strokeAlign),
         style: borderStyle,
+        // 简写只接受纯色；渐变和图片写进去会让整条声明失效。
         css:
-          cssWidth !== null && color && borderStyle
+          cssWidth !== null && color && borderStyle && !isGradient(color) && !isImage(color)
             ? `${cssWidth}${units.cssUnit} ${borderStyle} ${color}`
             : null,
       },
@@ -271,8 +275,6 @@ const extractEffects = (node: GenomeNode, units: DesignUnits): EffectStyle[] =>
     ];
   });
 
-const isGradient = (value: string): boolean => value.includes("gradient(");
-
 /**
  * 月维的填充从底到顶排列，CSS 背景从顶到底，因此需要反转。
  * CSS 只允许最后一层背景是纯色，其余纯色层需写成单色渐变，否则整条声明失效。
@@ -286,6 +288,10 @@ const layeredBackground = (fills: readonly string[]): string =>
         : `linear-gradient(${layer}, ${layer})`,
     )
     .join(", ");
+
+/** 图层自身是否可见，不考虑父图层。 */
+export const isNodeVisible = (node: GenomeNode): boolean =>
+  node.visible !== false && node.hidden !== true && asRecord(node.blend).visible !== false;
 
 /** 计算节点的完整样式，`parent` 为 null 表示画板。 */
 export const extractNodeStyle = (
@@ -343,8 +349,7 @@ export const extractNodeStyle = (
     typography,
     ...(Object.keys(styleNames).length > 0 ? { styleNames } : {}),
     ...(Object.keys(transform).length > 0 ? { transform } : {}),
-    visible:
-      node.visible !== false && node.hidden !== true && asRecord(node.blend).visible !== false,
+    visible: isNodeVisible(node),
     clipContent: typeof clipContent === "boolean" ? clipContent : null,
     css: {},
   };
@@ -377,8 +382,11 @@ export const styleToCss = (style: NodeStyle): Record<string, string> => {
   const border = style.borders[0];
   if (border?.css) {
     css.border = border.css;
-    if (border.position === "inside") css.boxSizing = "border-box";
+  } else if (border?.color && isGradient(border.color) && border.cssWidth !== null) {
+    css.border = `${border.cssWidth}${units.cssUnit} ${border.style ?? "solid"} transparent`;
+    css.borderImage = `${border.color} 1`;
   }
+  if (css.border && border?.position === "inside") css.boxSizing = "border-box";
 
   const shadows = style.effects
     .filter((effect) => effect.kind === "shadow")

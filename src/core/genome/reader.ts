@@ -29,7 +29,7 @@ import {
   stringify,
 } from "../../utils/record";
 import { getRect, relativeMetrics } from "./layout";
-import { extractNodeStyle } from "./style";
+import { extractNodeStyle, isNodeVisible } from "./style";
 import { inferDesignUnits } from "./units";
 
 /** 节点及其父图层。 */
@@ -46,6 +46,8 @@ export const getGenomePages = (genome: unknown): GenomeNode[] => {
   if (Array.isArray(genome.pages)) return records(genome.pages);
   return records(asRecord(genome.document).children);
 };
+
+const hasSlices = (node: GenomeNode): boolean => Object.keys(asRecord(node.slices)).length > 0;
 
 const containsNode = (root: GenomeNode, target: GenomeNode): boolean => {
   if (root === target || nodeIdOf(root) === nodeIdOf(target)) return true;
@@ -269,22 +271,47 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
     );
     const withStyle = options.withStyle !== false;
     const includeHidden = options.includeHidden === true;
+    const isShown = (node: GenomeNode): boolean => includeHidden || isNodeVisible(node);
+    /** 切图可整体导出，内部图形没有还原价值；文字和嵌套切图除外，它们需要单独处理。 */
+    const hasReadableContent = (node: GenomeNode): boolean =>
+      childrenOf(node).some(
+        (child) =>
+          isShown(child) &&
+          (child.type === "text" || hasSlices(child) || hasReadableContent(child)),
+      );
+
+    interface Pending {
+      node: GenomeNode;
+      parent: GenomeNode | null;
+      depth: number;
+      siblings: LayerTreeNode[];
+      /** 额度用完时执行，在父节点上标记子树不完整。 */
+      markCut: () => void;
+    }
+    const tree: LayerTreeNode[] = [];
+    const queue: Pending[] = rootsInScope(options)
+      .filter(({ node }) => isShown(node))
+      .map(({ node, parent }) => ({
+        node,
+        parent,
+        depth: 0,
+        siblings: tree,
+        markCut: () => undefined,
+      }));
     let count = 0;
     let truncated = false;
 
-    const convert = (
-      node: GenomeNode,
-      parent: GenomeNode | null,
-      depth: number,
-    ): LayerTreeNode | null => {
+    // 按层遍历：额度不足时先丢弃深层细节。深度优先会让靠前的分支耗尽额度，页面后半部分整段消失。
+    // 遍历过程中会继续向 queue 追加子节点。
+    for (const { node, parent, depth, siblings, markCut } of queue) {
       if (count >= maxNodes) {
         truncated = true;
-        return null;
+        markCut();
+        continue;
       }
-      const style = extractNodeStyleFor(node, parent);
-      if (!includeHidden && !style.visible) return null;
       count += 1;
 
+      const style = extractNodeStyleFor(node, parent);
       const output: LayerTreeNode = {
         id: nodeIdOf(node),
         name: stringify(node.name),
@@ -292,27 +319,42 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
         ...style.layout,
       };
       if (style.typography?.text) output.text = style.typography.text;
-      if (Object.keys(asRecord(node.slices)).length > 0) output.hasSlice = true;
+      if (hasSlices(node)) output.hasSlice = true;
       const component = getString(node.masterName);
       if (component) output.component = component;
       if (withStyle) output.style = style;
+      siblings.push(output);
 
-      const children = childrenOf(node);
-      if (depth < maxDepth) {
-        const nested = children
-          .map((child) => convert(child, node, depth + 1))
-          .filter((child): child is LayerTreeNode => child !== null);
-        if (nested.length > 0) output.children = nested;
-      } else if (children.length > 0) {
-        // 提示模型可增大 maxDepth 继续展开。
+      const children = childrenOf(node).filter(isShown);
+      if (children.length === 0) continue;
+      const markChildrenCut = (): void => {
         output.childCount = children.length;
+      };
+      // 起点不折叠，否则无法用 nodeId 查看切图内部。
+      const collapsed =
+        options.collapseSlices === true &&
+        depth > 0 &&
+        output.hasSlice === true &&
+        !hasReadableContent(node);
+      if (depth >= maxDepth || collapsed) {
+        markChildrenCut();
+        continue;
       }
-      return output;
-    };
-
-    const tree = rootsInScope(options)
-      .map(({ node, parent }) => convert(node, parent, 0))
-      .filter((page): page is LayerTreeNode => page !== null);
+      const nested: LayerTreeNode[] = [];
+      for (const child of children) {
+        queue.push({
+          node: child,
+          parent: node,
+          depth: depth + 1,
+          siblings: nested,
+          markCut: () => {
+            markChildrenCut();
+            if (nested.length === 0) delete output.children;
+          },
+        });
+      }
+      output.children = nested;
+    }
 
     return { tree, nodeCount: count, truncated, maxDepth, maxNodes };
   };
@@ -356,6 +398,7 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
       addNamedStyle("layer", style.styleNames?.layer, {
         background: style.css.background,
         border: style.css.border,
+        borderImage: style.css.borderImage,
         boxShadow: style.css.boxShadow,
       });
       addNamedStyle("text", style.styleNames?.text, {
@@ -469,15 +512,24 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
     );
     const withStyle = options.withStyle !== false;
     const includeHidden = options.includeHidden === true;
+    const collapseSlices = options.collapseSlices === true;
     const frameId = options.frameId ?? null;
     const nodeId = options.nodeId ?? null;
-    const key = `${frameId ?? ""}|${nodeId ?? ""}|${maxDepth}|${maxNodes}|${withStyle ? 1 : 0}|${includeHidden ? 1 : 0}`;
+    const key = `${frameId ?? ""}|${nodeId ?? ""}|${maxDepth}|${maxNodes}|${withStyle ? 1 : 0}|${includeHidden ? 1 : 0}|${collapseSlices ? 1 : 0}`;
     const cached = treeCache.get(key);
     if (cached) return cached;
     return remember(
       treeCache,
       key,
-      computeBuildTree({ frameId, nodeId, maxDepth, maxNodes, withStyle, includeHidden }),
+      computeBuildTree({
+        frameId,
+        nodeId,
+        maxDepth,
+        maxNodes,
+        withStyle,
+        includeHidden,
+        collapseSlices,
+      }),
     );
   };
 

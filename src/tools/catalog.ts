@@ -30,7 +30,7 @@ export const registerCatalogTools: ToolModule = (server, context) => {
     {
       title: "Sync Moonvy project index",
       description:
-        "Scan a Moonvy project and write a design index to <workspaceDir>/.moonvy-mcp/catalog.json (whitelisted fields only, no credentials). Preserves user aliases/tags on re-sync and never overwrites aliases.json.",
+        "Scan a Moonvy project and write a design index to <workspaceDir>/.moonvy-mcp/catalog.json (whitelisted fields only, no credentials). Preserves user aliases/tags on re-sync and never overwrites aliases.json. When the listing is truncated, previously indexed designs that were not reached are kept (retained).",
       inputSchema: {
         projectUrl: designUrlSchema,
         workspaceDir: workspaceDirSchema,
@@ -45,7 +45,9 @@ export const registerCatalogTools: ToolModule = (server, context) => {
     },
     tool(async ({ projectUrl, workspaceDir, types, limit, maxApiPages }) => {
       const listing = await context.client.listProjectNodes(projectUrl, { limit, maxApiPages });
-      const result = await syncCatalog(workspaceDir, projectUrl, listing.nodes, types);
+      const result = await syncCatalog(workspaceDir, projectUrl, listing.nodes, types, {
+        truncated: listing.truncated,
+      });
       return { ...result, scanned: listing.nodes.length, truncated: listing.truncated };
     }),
   );
@@ -121,7 +123,14 @@ export const registerCatalogTools: ToolModule = (server, context) => {
         }
         if (!top.url) throw new MoonvyError("NOT_FOUND", `Catalog entry ${top.name} has no URL.`);
         const { reader } = await loadDesign(context, top.url, platform);
-        const tree = reader.buildTree({ frameId, nodeId, withStyle, maxDepth, maxNodes });
+        const tree = reader.buildTree({
+          frameId,
+          nodeId,
+          withStyle,
+          maxDepth,
+          maxNodes,
+          collapseSlices: detail === "compact",
+        });
         return {
           status: "ok",
           design: { id: top.id, name: top.name, url: top.url },

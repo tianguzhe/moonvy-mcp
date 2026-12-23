@@ -76,7 +76,7 @@ tool_timeout_sec = 180
 
 1. 首次：`moonvy_sync_project`（projectUrl + 前端项目绝对路径 workspaceDir），生成 `.moonvy-mcp/catalog.json`；在 `aliases.json` 维护代码文件→设计稿名映射，如 `{"pages/index/index.vue": "首页"}`，也支持一个别名映射到多个设计稿。
 2. 开发时：`moonvy_search_designs` / `moonvy_get_tree_by_name` 按名字、ID、URL、别名或标签取稿，不用贴 UUID 链接。
-3. 还原：`moonvy_get_ui_spec` 拿精确值，别靠看图猜；真实颜色常在子节点 `bg`/`text`/`Path` 上。
+3. 还原：`moonvy_get_ui_spec` 拿精确值，别靠看图猜；容器带 `layout` 时按行列、间距和内边距实现，不要照抄绝对坐标；真实颜色常在子节点 `bg`/`text`/`Path` 上。
    大稿先用 `moonvy_get_tree`（`withStyle: false`）看大纲，再传 `nodeId` 逐块读取；用 `moonvy_get_screenshot` 核对整体观感。
 4. 切图：`moonvy_list_slices` → `moonvy_export_slices`。倍率相对逻辑尺寸，2x 稿里 28px 的图标在 `scales: [1]` 下为 14px。
 5. 缺图跟进：遇到 `image:unknown` 时用 `moonvy_record_missing_images` 记录；设计师标为切图并重新上传后再次运行，该设计稿的记录会自动移除（缓存 5 分钟，可先 `moonvy_clear_cache`）。

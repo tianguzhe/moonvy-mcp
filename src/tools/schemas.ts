@@ -45,7 +45,7 @@ export const detailSchema = z
   .enum(["compact", "full"])
   .default("compact")
   .describe(
-    "compact (default): one style per node, repeated styles hoisted into sharedStyles and referenced by styleRef. full: every raw style field, roughly 5-10x larger.",
+    "compact (default): one style per node, repeated styles hoisted into sharedStyles and referenced by styleRef, artwork inside slices collapsed to childCount. full: every layer and raw style field, roughly 5-10x larger.",
   );
 
 export const maxNodesSchema = z
