@@ -63,6 +63,16 @@ describe("createMoonvyClient", () => {
     });
   });
 
+  it("sends the optional web client ID when configured", async () => {
+    const { fetch, requests } = moonvyFetch();
+    const base = deps(fetch);
+    await createMoonvyClient({
+      ...base,
+      config: { ...base.config, clientId: "web:test-client" },
+    }).fetchNodeFull("p", "f");
+    expect(requests[0]?.headers).toMatchObject({ "x-client-id": "web:test-client" });
+  });
+
   it("fails with AUTH_MISSING before any request when no token is set", async () => {
     const { fetch, requests } = moonvyFetch();
     const base = deps(fetch);

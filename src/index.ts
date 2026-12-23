@@ -18,6 +18,7 @@ Usage:
 
 Configuration (environment variables only; set MOONVY_ENV_FILE to explicitly load a file):
   MOONVY_TOKEN                 Moonvy access token (required by design tools)
+  MOONVY_CLIENT_ID             Optional web client ID for x-client-id API checks
   MOONVY_API_BASE              API base URL
   MOONVY_CSS_UNIT              "auto" (default), "px" or "rpx"
   MOONVY_RPX_BASE_WIDTH        rpx width a mobile artboard is mapped onto (default 750)

@@ -157,6 +157,7 @@ export const postJson = async (
   url: string,
   init: Omit<RequestInitEx, "method" | "body" | "label"> & {
     token: string;
+    clientId?: string;
     body: unknown;
     /** API 路径，用于错误消息。 */
     path: string;
@@ -172,6 +173,7 @@ export const postJson = async (
         headers: {
           "content-type": "application/json",
           authorization: `Bearer ${init.token}`,
+          ...(init.clientId ? { "x-client-id": init.clientId } : {}),
         },
         body: JSON.stringify(init.body),
         timeoutMs: init.timeoutMs,

@@ -13,6 +13,7 @@ describe("loadConfig", () => {
   it("applies defaults when no variables are set", () => {
     expect(loadConfig({})).toEqual({
       token: "",
+      clientId: "",
       apiBase: DEFAULT_API_BASE,
       cacheTtlMs: DEFAULT_CACHE_TTL_MS,
       maxGenomeBytes: DEFAULT_MAX_GENOME_BYTES,
@@ -27,6 +28,7 @@ describe("loadConfig", () => {
   it("reads every supported variable", () => {
     const config = loadConfig({
       MOONVY_TOKEN: " Bearer secret.token.value ",
+      MOONVY_CLIENT_ID: " web:test-client ",
       MOONVY_API_BASE: "https://proxy.example.com/v2/",
       MOONVY_ALLOW_CUSTOM_API: "1",
       MOONVY_CACHE_TTL_MS: "1000",
@@ -38,6 +40,7 @@ describe("loadConfig", () => {
     });
     expect(config).toMatchObject({
       token: "secret.token.value",
+      clientId: "web:test-client",
       apiBase: "https://proxy.example.com/v2",
       cacheTtlMs: 1000,
       maxGenomeBytes: 2048,

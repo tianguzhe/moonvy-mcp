@@ -213,7 +213,7 @@ export const createMoonvyClient = ({
   const callApi = (path: string, body: unknown): Promise<unknown> =>
     postJson(
       `${config.apiBase}${path}`,
-      { token: requireToken(), body, path, timeoutMs: API_TIMEOUT_MS },
+      { token: requireToken(), clientId: config.clientId, body, path, timeoutMs: API_TIMEOUT_MS },
       fetchImpl,
     );
 

@@ -14,6 +14,8 @@ export type Environment = Record<string, string | undefined>;
 export interface MoonvyConfig extends UnitConfig {
   /** 月维访问令牌，未配置时为空字符串。 */
   token: string;
+  /** 网页端客户端标识，部分 API 环境会校验。 */
+  clientId: string;
   apiBase: string;
   cacheTtlMs: number;
   maxGenomeBytes: number;
@@ -56,6 +58,7 @@ export const loadConfig = (env: Environment = process.env): MoonvyConfig => {
   const rpxScale = toFiniteNumber(env.MOONVY_RPX_SCALE);
   return {
     token: normalizeToken(env.MOONVY_TOKEN),
+    clientId: String(env.MOONVY_CLIENT_ID ?? "").trim(),
     apiBase: resolveApiBase(env),
     cacheTtlMs: toPositiveInteger(env.MOONVY_CACHE_TTL_MS, DEFAULT_CACHE_TTL_MS),
     maxGenomeBytes: toPositiveInteger(env.MOONVY_MAX_GENOME_BYTES, DEFAULT_MAX_GENOME_BYTES),
