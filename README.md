@@ -103,6 +103,24 @@ tool_timeout_sec = 180
 - 只读，不改设计；不支持分享链接（`/share/...`），需账号 token + `/project/...` 链接。
 - genome 为逆向格式，字段别名防御式读取；月维改版可能需跟进。
 
+## 鉴权排查
+
+如果设计工具返回 `401 Unauthorized`，在当前已登录的 Moonvy 页面控制台重新复制令牌：
+
+```js
+copy(window.app?.api?.$options?.token);
+```
+
+部分新版 API 还会校验网页客户端标识，可一并复制：
+
+```js
+copy(window.app?.api?.$options?.clientId);
+```
+
+分别设置 `MOONVY_TOKEN` 和 `MOONVY_CLIENT_ID` 后重启 MCP 服务。令牌和客户端标识都不要提交到 Git。
+
+链接只有 `/project/<projectId>/<dirId>` 两段时，它指向目录。先调用 `moonvy_list_pages`，再用返回的具体文件 URL 调用 `moonvy_get_design` 或 `moonvy_get_ui_spec`。
+
 ## 致谢与来源
 
 - 骨架与切图/CSS 管线：[louhaojie99/mcp-server-moonvy](https://github.com/louhaojie99/mcp-server-moonvy)（MIT，见 LICENSE）
