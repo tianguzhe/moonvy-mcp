@@ -667,3 +667,45 @@ describe("buildTree limits", () => {
     ]);
   });
 });
+
+describe("short layer IDs", () => {
+  const tail = "-0000-4000-8000-000000000000";
+  const layer = (id: string, children: GenomeNode[] = []) => ({ id, type: "layer", children });
+  const ids = [
+    `AAAAAAAA${tail}`,
+    "BBBBBBBB-1000-4000-8000-000000000000",
+    "BBBBBBBB-2000-4000-8000-000000000000",
+    "4:1224",
+  ];
+  const r = reader({
+    pages: [{ id: `CCCCCCCC${tail}`, type: "artboard", children: ids.map((id) => layer(id)) }],
+  });
+
+  it("shortens UUIDs just enough to stay unique and leaves other IDs alone", () => {
+    expect(ids.map(r.shortId)).toEqual(["AAAAAAAA", "BBBBBBBB-1", "BBBBBBBB-2", "4:1224"]);
+    for (const id of ids) expect(r.findNode(r.shortId(id))?.node.id).toBe(id);
+    expect(r.findNode("aaaaaaaa")?.node.id).toBe(ids[0]);
+    expect(r.fullId("AAAAAAAA")).toBe(ids[0]);
+    expect(r.fullId("unknown")).toBe("unknown");
+  });
+
+  it("refuses to guess and accepts short frame IDs", () => {
+    expect(() => r.findNode("BBBBBBBB")).toThrowError(/ambiguous \(2 matches\)/);
+    expect(r.findNode("AAAA")).toBeNull();
+    expect(r.buildTree({ frameId: "CCCCCCCC" }).nodeCount).toBe(5);
+    expect(r.pagesInScope("CCCCCCCC")).toHaveLength(1);
+  });
+});
+
+describe("status bars", () => {
+  it("collapses them in compact trees only", () => {
+    const text = { id: "t", type: "text", textbox: { text: "9:41", segments: [{ fontSize: 12 }] } };
+    const bar = { id: "s", name: "状态栏-透", type: "group", children: [text] };
+    const r = reader({ pages: [{ id: "p", type: "artboard", children: [bar] }] });
+    const child = (collapseSlices: boolean) =>
+      r.buildTree({ collapseSlices }).tree[0]?.children?.[0];
+    expect(child(true)).toMatchObject({ childCount: 1 });
+    expect(child(true)).not.toHaveProperty("children");
+    expect(child(false)?.children).toHaveLength(1);
+  });
+});

@@ -45,7 +45,11 @@ export interface CompactNode {
   /** 指向 `sharedStyles` 的键，需与 `css` 或 `style` 合并。 */
   styleRef?: string;
   /** 设计稿中的样式名，如 `Brand/Primary`。 */
-  styleNames?: { fill?: string; text?: string; layer?: string };
+  styleNames?: { fill?: string; text?: string; layer?: string; variable?: string };
+  /** 设计数据标注但不可信的文字装饰，需对照截图确认。 */
+  unverifiedDecoration?: string;
+  /** 仅 web：渐变文字的描边，无法与渐变写在同一个元素上。 */
+  textStroke?: string;
   /** 仅在子图层明确构成行或列时返回。 */
   layout?: CompactLayout;
   hasSlice?: true;
@@ -170,6 +174,14 @@ export const compactTree = ({ tree, ...summary }: LayerTree): CompactTree => {
     if (style.styleNames) output.styleNames = style.styleNames;
     if (style.transform && (isNative(style) || !style.css.transform))
       output.transform = style.transform;
+    const { textDecoration, decorationVerified } = style.typography ?? {};
+    if (decorationVerified === false && textDecoration && textDecoration !== "none") {
+      output.unverifiedDecoration = textDecoration;
+    }
+    const [stroke] = style.borders;
+    if (!isNative(style) && stroke?.css && style.typography?.color?.includes("gradient(")) {
+      output.textStroke = `${stroke.css} ${stroke.position ?? "center"}`;
+    }
     const images = style.fills.filter((fill) => fill.startsWith("image:"));
     if (images.length > 0) output.images = images;
     const segments = segmentsOf(style);

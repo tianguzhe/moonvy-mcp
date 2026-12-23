@@ -1,4 +1,4 @@
-import { mkdir, open, unlink } from "node:fs/promises";
+import { mkdir, open, readFile, unlink } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 
 import { isMoonvyError, MoonvyError } from "../errors";
@@ -22,6 +22,24 @@ export const resolveOutputDir = (outputDir: string): string => {
     throw new MoonvyError("VALIDATION", "outputDir must be an absolute path.");
   }
   return resolve(outputDir);
+};
+
+/** 读取 JSON 文件；文件不存在时返回 undefined，内容不是合法 JSON 时报错。 */
+export const readJsonIfExists = async (path: string): Promise<unknown> => {
+  let raw: string;
+  try {
+    raw = await readFile(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw wrapIoError("read", path)(error);
+  }
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch (cause) {
+    throw new MoonvyError("DECODE_ERROR", `${path} is not valid JSON; fix or delete it.`, {
+      cause,
+    });
+  }
 };
 
 /** 递归创建目录。 */

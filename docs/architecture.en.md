@@ -26,6 +26,9 @@ English | [简体中文](./architecture.md)
 │                     get_tree, extract_tokens, get_ui_spec    │
 │   assets.ts         list_slices, export_slices,              │
 │                     download_asset, get_screenshot          │
+│   catalog.ts       project index, missing images, diff_design │
+│   tree.ts          tree output: components, format, budget  │
+│   budget.ts        fits layers into a character budget      │
 │   cache.ts          clear_cache                              │
 │   response.ts       ok / fail result wrappers                │
 ├─────────────────────────────────────────────────────────────┤
@@ -42,9 +45,12 @@ English | [简体中文](./architecture.md)
 │     units.ts          px / rpx conversion                    │
 │     compact.ts       compact tree, shared styles            │
 │     native.ts        dp / pt styles for Android and iOS     │
+│     format.ts        one line per layer text format         │
 │   slices.ts         Slice export (sharp, pdf-lib, @jsquash/jxl) │
 │   assets.ts         Single asset download                    │
 │   screenshot.ts     snapshot download and resizing          │
+│   components.ts    design component → code component        │
+│   diff.ts          design snapshots and comparison          │
 │   http.ts           HTTP requests with timeouts and size caps │
 │   cache.ts          In-memory cache with TTL and size bound  │
 │   url.ts             Moonvy URL parsing                      │

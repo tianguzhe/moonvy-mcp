@@ -133,6 +133,8 @@ export interface TypographyStyle {
   letterSpacing: number | null;
   textAlign: string | null;
   textDecoration: string | null;
+  /** 为 false 时 `textDecoration` 不可信，不写入样式，需对照截图确认。 */
+  decorationVerified: boolean;
   postScriptName: string | null;
   /** `color` 为渐变时的结构化描述。 */
   gradient?: GradientStyle;
@@ -166,10 +168,12 @@ export interface NodeStyle {
   effects: EffectStyle[];
   typography: TypographyStyle | null;
   /** 关联的设计样式名；未关联或样式无名称时省略。 */
-  styleNames?: { fill?: string; text?: string; layer?: string };
+  styleNames?: { fill?: string; text?: string; layer?: string; variable?: string };
   /** 设计稿的原始变换（`rotate`、`flipH`、`flipV`）；单纯的旋转已换算进 CSS，旋转以左上角为中心。 */
   transform?: JsonObject;
   visible: boolean;
+  /** CSS `mix-blend-mode` 取值；默认混合时为 null。 */
+  blendMode: string | null;
   clipContent: boolean | null;
   /** 可直接使用的 CSS 声明。 */
   css: Record<string, string>;
@@ -219,7 +223,7 @@ export interface LineHeightDetail {
 
 /** 设计稿中带名称的共享样式。 */
 export interface NamedStyle {
-  kind: "fill" | "text" | "layer";
+  kind: "fill" | "text" | "layer" | "variable";
   name: string;
   css: Record<string, string>;
   count: number;
@@ -289,7 +293,7 @@ export interface TraversalOptions extends ScopeOptions {
 export interface TreeOptions extends TraversalOptions {
   withStyle?: boolean;
   maxDepth?: number;
-  /** 不展开切图内部的图形；含文字或嵌套切图的除外。 */
+  /** 不展开系统状态栏和切图内部的图形；含文字或嵌套切图的切图除外。 */
   collapseSlices?: boolean;
 }
 

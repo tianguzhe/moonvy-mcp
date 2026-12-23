@@ -55,6 +55,18 @@ export const TRAVERSAL_LIMITS = {
   hardMaxDepth: 99,
 } as const;
 
+/**
+ * 单次返回的字符数限制。Claude Code 会把超过 50000 字符的结果转存为文件，
+ * 默认值留出余量，使结果直接进入上下文。
+ */
+export const RESPONSE_CHARS = { min: 5_000, default: 45_000, max: 500_000 } as const;
+
+/** 系统状态栏的图层名；由操作系统绘制，不需要实现也不需要切图。 */
+export const STATUS_BAR_RE = /status[\s_-]?bar|状态栏/i;
+
+/** 设计稿概览的大纲限制：用于定位区块，细节再按 `nodeId` 读取。 */
+export const OUTLINE_LIMITS = { maxDepth: 4, maxChars: 15_000 } as const;
+
 /** 目录列表的数量限制。 */
 export const LISTING_LIMITS = {
   defaultLimit: 500,

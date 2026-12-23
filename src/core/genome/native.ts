@@ -42,6 +42,8 @@ export interface NativeStyle {
   layerBlur?: number;
   opacity?: number;
   clip?: true;
+  /** 取值同 CSS `mix-blend-mode`。 */
+  blendMode?: string;
   text?: NativeText;
 }
 
@@ -81,7 +83,7 @@ const toNativeText = (text: TypographyStyle, scale: number): NativeText => {
   if (lineHeight !== null) output.lineHeight = lineHeight;
   if (letterSpacing) output.letterSpacing = letterSpacing;
   if (text.textAlign) output.align = text.textAlign;
-  if (text.textDecoration && text.textDecoration !== "none") {
+  if (text.decorationVerified && text.textDecoration && text.textDecoration !== "none") {
     output.decoration = text.textDecoration;
   }
   if (text.color && !text.color.startsWith("image:")) {
@@ -135,6 +137,7 @@ export const toNativeStyle = (style: NodeStyle): NativeStyle => {
 
   if (style.opacity !== 1) output.opacity = style.opacity;
   if (style.clipContent) output.clip = true;
+  if (style.blendMode) output.blendMode = style.blendMode;
   if (style.typography) output.text = toNativeText(style.typography, scale);
   return output;
 };

@@ -4,6 +4,7 @@ import {
   ASSET_TYPES,
   LISTING_LIMITS,
   PLATFORMS,
+  RESPONSE_CHARS,
   SLICE_FORMATS,
   SLICE_SCALES,
   TRAVERSAL_LIMITS,
@@ -46,6 +47,36 @@ export const detailSchema = z
   .default("compact")
   .describe(
     "compact (default): one style per node, repeated styles hoisted into sharedStyles and referenced by styleRef, artwork inside slices collapsed to childCount. full: every layer and raw style field, roughly 5-10x larger.",
+  );
+
+export const formatSchema = z
+  .enum(["json", "tree"])
+  .default("json")
+  .describe(
+    'tree is recommended for reading and much smaller: one JSON line with every other field, then "TREE" and one indented line per layer as [type] "name" #id key=value. Omitted names were auto-generated or equal the text. IDs may be shortened; every tool accepts them as they are. sameAs=#id means identical to that layer except for IDs, names and position (at); pass its own ID as nodeId to expand it.',
+  );
+
+export const maxCharsSchema = z
+  .number()
+  .int()
+  .min(RESPONSE_CHARS.min)
+  .max(RESPONSE_CHARS.max)
+  .default(RESPONSE_CHARS.default)
+  .describe(
+    `Maximum response size in characters (default ${RESPONSE_CHARS.default}). When reached, the deepest layers are left out first and truncatedBy is "maxChars"; read those layers with nodeId instead of raising it.`,
+  );
+
+export const workspaceDirSchema = z
+  .string()
+  .min(1)
+  .describe("Absolute path of the app project root; index lives in <workspaceDir>/.moonvy-mcp/.");
+
+export const componentsWorkspaceSchema = z
+  .string()
+  .min(1)
+  .optional()
+  .describe(
+    "Optional absolute path of the app project root. Adds codeComponents: design components mapped to existing code in <workspaceDir>/.moonvy-mcp/components.json, plus unmappedComponents.",
   );
 
 export const maxNodesSchema = z

@@ -46,7 +46,7 @@
 
 ## 使用建议
 
-首次使用先调用 `moonvy_sync_project`。开发时优先 `moonvy_search_designs` 或 `moonvy_get_tree_by_name`，确定唯一设计稿后再用 `moonvy_get_ui_spec`。需要精确定位一个元素时，用 `moonvy_list_layers` 找到 node ID，再调用 `moonvy_get_node_style`。需要导出资源时先列出切图，再批量导出。
+首次使用先调用 `moonvy_sync_project`。开发时优先 `moonvy_search_designs` 或 `moonvy_get_tree_by_name`，确定唯一设计稿后先用 `moonvy_get_design` 看大纲和整图，再用 `moonvy_get_ui_spec` 传 `nodeId` 精读所需区块。需要精确定位一个元素时，用 `moonvy_list_layers` 找到 node ID，再调用 `moonvy_get_node_style`。需要导出资源时先列出切图，再批量导出。
 
 ## 限制
 

@@ -1,27 +1,41 @@
+import type { ImageContent } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
-import { TRAVERSAL_LIMITS } from "../constants";
+import { OUTLINE_LIMITS, SCREENSHOT_DIMENSION, TRAVERSAL_LIMITS } from "../constants";
 import { compactTree } from "../core/genome/compact";
+import { formatOutline } from "../core/genome/format";
+import type { GenomeReader } from "../core/genome/reader";
 import { findMissingImages } from "../core/missingImages";
-import { MoonvyError } from "../errors";
-import type { Platform } from "../types/style";
+import { getScreenshot } from "../core/screenshot";
+import { toErrorMessage } from "../errors";
+import type { DesignData } from "../types/moonvy";
+import type { DesignMeta, Platform } from "../types/style";
+import { roundTo } from "../utils/number";
+import { redactSecrets } from "../utils/redact";
+import { renderWithinBudget, takeWithinBudget } from "./budget";
 import { loadDesign } from "./load";
-import { tool } from "./response";
+import { fail, ok, textTool, tool } from "./response";
 import {
+  componentsWorkspaceSchema,
   designUrlSchema,
   detailSchema,
+  formatSchema,
   frameIdSchema,
   includeHiddenSchema,
+  maxCharsSchema,
   maxNodesSchema,
   platformSchema,
   scopeNodeIdSchema,
 } from "./schemas";
+import { renderTree } from "./tree";
 import type { ToolModule } from "./types";
 
 const nodeIdSchema = z
   .string()
   .min(1)
-  .describe("Layer ID such as 4:1224 or a UUID, taken from moonvy_list_layers or moonvy_get_tree.");
+  .describe(
+    "Layer ID such as 4:1224, a UUID or its shortened form, exactly as returned by the other tools.",
+  );
 
 const maxDepthSchema = z
   .number()
@@ -33,6 +47,7 @@ const maxDepthSchema = z
 
 /** 仅适用于 CSS 输出的说明。 */
 const WEB_NOTES = [
+  "textStroke is the outline of gradient text, which cannot share an element with the gradient: repeat the text in a ::before placed behind it, with a solid color and -webkit-text-stroke (double the width when outside).",
   "In compact output every node except the artboard is position: absolute inside its parent (left/top are parent-relative). Where layout is present, build that container with flex instead.",
   "In compact output a node's final CSS is sharedStyles[styleRef] merged with its own css.",
   "Layout numbers use source px; `units` describes the CSS length conversion. Mobile artboards default to rpx, e.g. a 375px artboard maps onto 750rpx (1px = 2rpx).",
@@ -48,22 +63,26 @@ const NATIVE_NOTES = [
   "Colors are #rrggbb or rgba(r, g, b, alpha 0-1). Android ARGB literals put alpha first. fills are ordered bottom to top.",
   "Gradient from/to are unit points of the layer (0,0 top left to 1,1 bottom right), matching SwiftUI startPoint/endPoint; multiply by the size for Compose offsets.",
   "letterSpacing is an absolute length: divide by fontSize for Android em values. iOS custom fonts need postScriptName.",
+  "borders on a text layer outline its glyphs, not its box.",
   "singleLine text must not wrap: maxLines = 1 or lineLimit(1).",
   "Call moonvy_export_slices with the same platform to get drawable-<density> folders or @2x/@3x files.",
 ] as const;
 
 /** 随 UI 规格返回的使用说明。 */
 const COMMON_NOTES = [
+  "The artboard's width and height are the designed screen size, for reference only: let the page fill its real container and scroll instead of fixing them.",
+  "codeComponents lists design components that already exist in the project: import and reuse them for layers with that component name instead of rebuilding them. For unmappedComponents, look for an existing match and suggest adding it to .moonvy-mcp/components.json.",
   "layout is inferred from geometry. items lists children in visual order by 0-based index; a nested object is a wrapper to add yourself; children missing from items are backgrounds filling the container. gap is uniform, gaps lists each one; padding is top, right, bottom, left. A very large gap usually means space-between. A single item with justify center is a button or tag: size it with padding rather than a fixed width so other text lengths fit. No layout means layers overlap or the arrangement is unclear: check the coordinates and screenshot.",
-  "Map tokens.namedStyles and styleNames to the project's existing theme variables when they match.",
-  "childCount is the total number of children when some were left out by maxDepth, maxNodes or because the layer is an exportable slice. Request that layer with nodeId instead of raising the limits; a hasSlice layer usually only needs exporting.",
+  "Map tokens.namedStyles and styleNames (variable is a design variable) to the project's existing theme variables when they match.",
+  "childCount is the total number of children when some were left out by maxDepth, maxNodes or because the layer is an exportable slice or a system status bar (drawn by the OS, do not build it). Request that layer with nodeId instead of raising the limits; a hasSlice layer usually only needs exporting.",
   "Prefer the returned exact values over visual guessing.",
   "relativeX/relativeY are relative to the parent layer; `coordinateSpace` tells whether they were already local.",
   "Spacing tokens are inferred from parent padding and positive gaps between siblings.",
   "Nodes with hasSlice have exportable artwork: use moonvy_export_slices for icons and illustrations, but build plain shapes in code when the style already describes them (solid or gradient fill, radius, no images). Use moonvy_download_asset for snapshots and image fills.",
   "missingImages lists pictures (image:unknown) and icons that have no source file because they were not marked as slices. Never make a lookalike: no CSS drawing, hand-written SVG, emoji, icon library, generated image, screenshot crop or similar project icon. Leave an empty box of the same size, call moonvy_record_missing_images with the project root as workspaceDir, and list the gaps in your reply so the UI designer can supply them. Icon detection relies on layer names: if the screenshot shows artwork that is neither hasSlice nor listed, pass its layer ID in nodeIds.",
   "transform (rotate, flipH, flipV) is the raw design value and is not applied to the style. rotate is clockwise degrees around the top left corner of the layer, not its center.",
-  "Text underlines may be wrong: designs from Sketch report strikethrough (such as an old price) as underline. Check moonvy_get_screenshot before drawing one.",
+  "Letter case may be wrong: an uppercase transform set in the design tool is not exported, so text can read Special Gift while the design shows SPECIAL GIFT. Check moonvy_get_screenshot for headings and buttons.",
+  "unverifiedDecoration marks a text decoration that Sketch designs often report wrongly: it may be a strikethrough (such as an old price) or not exist at all. Draw nothing unless moonvy_get_screenshot shows it.",
   "Paths have no geometry: layers without hasSlice named like Path, Shape, Combined Shape, Oval, 路径, 形状 or 椭圆形 only carry a bounding box with fill or border. Never draw them as rectangles; treat them as missing images. A plain oval is border-radius 50%.",
 ] as const;
 
@@ -74,19 +93,76 @@ const notesFor = (platform: Platform): string[] => [
 
 /** 设计稿读取工具。 */
 export const registerDesignTools: ToolModule = (server, context) => {
+  /** 整稿预览图；取图失败时大纲仍然可用，因此只在结果中说明原因，不让整个调用失败。 */
+  const loadPreview = async (
+    design: DesignData,
+    reader: GenomeReader,
+    { frames }: DesignMeta,
+  ): Promise<{ info: object; image?: ImageContent }> => {
+    const fileId = design.ids.fileId ?? design.ids.dirId ?? "";
+    try {
+      const { width, height, data, mimeType } = await getScreenshot(
+        design,
+        fileId,
+        SCREENSHOT_DIMENSION.default,
+        { reader, fetchImpl: context.fetchImpl },
+      );
+      const [frame] = frames;
+      // 多个画板时预览图与坐标没有固定的换算关系。
+      const scale = frames.length === 1 && frame?.width ? roundTo(width / frame.width, 4) : null;
+      return {
+        info: { screenshot: { width, height, scale } },
+        image: { type: "image", data: data.toString("base64"), mimeType },
+      };
+    } catch (error) {
+      return { info: { screenshotError: redactSecrets(toErrorMessage(error)) } };
+    }
+  };
+
   server.registerTool(
     "moonvy_get_design",
     {
-      title: "Get Moonvy design metadata",
+      title: "Get Moonvy design overview",
       description:
-        "Return the design title, genome version, frame (artboard) IDs, frame dimensions and child counts for a Moonvy design URL. Call it first to discover frameId values.",
-      inputSchema: { url: designUrlSchema },
+        'Start here for any design URL. Returns the metadata (title, version, frame IDs and sizes), an outline of layer names, and a picture of the whole design. IDs may be shortened; every tool accepts them as they are. Outline lines are [type] "name" #id x,y WxH in source px from the artboard\'s top left; multiply by screenshot.scale to find them in the picture. Pick the sections you need, then pass their IDs as nodeId to moonvy_get_ui_spec.',
+      inputSchema: {
+        url: designUrlSchema,
+        overview: z
+          .boolean()
+          .default(true)
+          .describe("Include the outline and the picture; false returns the metadata only."),
+      },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ url }) => {
-      const { design, reader } = await loadDesign(context, url);
-      return reader.extractDesignMeta(design.node);
-    }),
+    async ({ url, overview }) => {
+      try {
+        const { design, reader } = await loadDesign(context, url);
+        const meta = reader.extractDesignMeta(design.node);
+        if (!overview) return ok(meta);
+
+        const outline = renderWithinBudget(
+          (maxNodes) =>
+            reader.buildTree({
+              withStyle: false,
+              maxDepth: OUTLINE_LIMITS.maxDepth,
+              maxNodes,
+              collapseSlices: true,
+            }),
+          ({ tree }) => redactSecrets(formatOutline(tree, reader.shortId)),
+          OUTLINE_LIMITS.maxChars,
+        );
+        const { info, image } = await loadPreview(design, reader, meta);
+        return {
+          content: [
+            ...ok({ ...meta, ...info }).content,
+            { type: "text", text: `OUTLINE\n${outline}` },
+            ...(image ? [image] : []),
+          ],
+        };
+      } catch (error) {
+        return fail(error);
+      }
+    },
   );
 
   server.registerTool(
@@ -101,12 +177,17 @@ export const registerDesignTools: ToolModule = (server, context) => {
         nodeId: scopeNodeIdSchema,
         maxNodes: maxNodesSchema,
         includeHidden: includeHiddenSchema,
+        maxChars: maxCharsSchema,
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ url, frameId, nodeId, maxNodes, includeHidden }) => {
+    tool(async ({ url, frameId, nodeId, maxNodes, includeHidden, maxChars }) => {
       const { reader } = await loadDesign(context, url);
-      return reader.flatten({ frameId, nodeId, maxNodes, includeHidden });
+      const flat = reader.flatten({ frameId, nodeId, maxNodes, includeHidden });
+      const { items } = takeWithinBudget(flat.nodes, maxChars);
+      return items.length === flat.nodes.length
+        ? flat
+        : { ...flat, nodes: items, truncated: true, truncatedBy: "maxChars" };
     }),
   );
 
@@ -122,7 +203,7 @@ export const registerDesignTools: ToolModule = (server, context) => {
     tool(async ({ url, nodeId, platform }) => {
       const { reader } = await loadDesign(context, url, platform);
       const found = reader.findNode(nodeId);
-      if (!found) throw new MoonvyError("NOT_FOUND", `Node ${nodeId} was not found in the design.`);
+      if (!found) throw reader.nodeNotFound(nodeId);
       if ((platform ?? context.defaultPlatform) !== "web") {
         // 复用精简结构，保证与图层树返回的字段一致。
         const { tree, units } = compactTree(
@@ -156,10 +237,13 @@ export const registerDesignTools: ToolModule = (server, context) => {
         maxDepth: maxDepthSchema,
         maxNodes: maxNodesSchema,
         includeHidden: includeHiddenSchema,
+        format: formatSchema,
+        maxChars: maxCharsSchema,
+        workspaceDir: componentsWorkspaceSchema,
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(
+    textTool(
       async ({
         url,
         frameId,
@@ -170,18 +254,16 @@ export const registerDesignTools: ToolModule = (server, context) => {
         maxDepth,
         maxNodes,
         includeHidden,
+        format,
+        maxChars,
+        workspaceDir,
       }) => {
         const { reader } = await loadDesign(context, url, platform);
-        const tree = reader.buildTree({
-          frameId,
-          nodeId,
-          withStyle,
-          maxDepth,
-          maxNodes,
-          includeHidden,
-          collapseSlices: detail === "compact",
-        });
-        return detail === "full" ? tree : compactTree(tree);
+        return renderTree(
+          reader,
+          { frameId, nodeId, withStyle, maxDepth, maxNodes, includeHidden },
+          { detail, format, maxChars, workspaceDir },
+        );
       },
     ),
   );
@@ -210,7 +292,7 @@ export const registerDesignTools: ToolModule = (server, context) => {
     {
       title: "Get frontend-ready Moonvy UI spec",
       description:
-        "Recommended for UI implementation on web, Android and iOS: return design metadata, design tokens and a styled layer tree in one response. Use nodeId, frameId, maxDepth and maxNodes to control the response size.",
+        "Exact values for implementing one section on web, Android or iOS: design tokens and a styled layer tree. Call moonvy_get_design first to see the whole design, then pass the section's layer ID as nodeId; omit nodeId only for small designs.",
       inputSchema: {
         url: designUrlSchema,
         frameId: frameIdSchema,
@@ -232,31 +314,63 @@ export const registerDesignTools: ToolModule = (server, context) => {
         detail: detailSchema,
         platform: platformSchema,
         includeHidden: includeHiddenSchema,
+        format: formatSchema,
+        maxChars: maxCharsSchema,
+        workspaceDir: componentsWorkspaceSchema,
+        includeNotes: z
+          .boolean()
+          .default(true)
+          .describe(
+            "Include implementationNotes. They never change for a platform: pass false once you have read them in this conversation.",
+          ),
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ url, frameId, nodeId, maxDepth, maxNodes, detail, platform, includeHidden }) => {
-      const { design, reader } = await loadDesign(context, url, platform);
-      const tree = reader.buildTree({
+    textTool(
+      async ({
+        url,
         frameId,
         nodeId,
-        withStyle: true,
         maxDepth,
         maxNodes,
+        detail,
+        platform,
         includeHidden,
-        collapseSlices: detail === "compact",
-      });
-      const missingImages = findMissingImages(reader, { frameId, nodeId }).images.map(
-        ({ nodeId: id, name, kind }) => ({ nodeId: id, name, kind }),
-      );
-      return {
-        source: design.ids,
-        design: reader.extractDesignMeta(design.node),
-        tokens: reader.extractTokens({ frameId, nodeId }),
-        ...(missingImages.length > 0 ? { missingImages } : {}),
-        ...(detail === "full" ? tree : compactTree(tree)),
-        implementationNotes: notesFor(platform ?? context.defaultPlatform),
-      };
-    }),
+        format,
+        maxChars,
+        workspaceDir,
+        includeNotes,
+      }) => {
+        const { design, reader } = await loadDesign(context, url, platform);
+        const missingImages = findMissingImages(reader, { frameId, nodeId }).images.map(
+          ({ nodeId: id, name, kind }) => ({
+            nodeId: format === "tree" ? reader.shortId(id) : id,
+            name,
+            kind,
+          }),
+        );
+        // 频次与取值列表重复，需要时由 moonvy_extract_tokens 提供。
+        const {
+          colorCounts: _colors,
+          fontSizeCounts: _sizes,
+          spacingCounts: _spacing,
+          ...tokens
+        } = reader.extractTokens({ frameId, nodeId });
+        return renderTree(
+          reader,
+          { frameId, nodeId, withStyle: true, maxDepth, maxNodes, includeHidden },
+          { detail, format, maxChars, workspaceDir },
+          {
+            source: design.ids,
+            design: reader.extractDesignMeta(design.node),
+            tokens,
+            ...(missingImages.length > 0 ? { missingImages } : {}),
+            ...(includeNotes
+              ? { implementationNotes: notesFor(platform ?? context.defaultPlatform) }
+              : {}),
+          },
+        );
+      },
+    ),
   );
 };

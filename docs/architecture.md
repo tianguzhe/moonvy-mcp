@@ -26,6 +26,9 @@
 │                     get_tree、extract_tokens、get_ui_spec    │
 │   assets.ts         list_slices、export_slices、             │
 │                     download_asset、get_screenshot          │
+│   catalog.ts       项目索引、缺图记录、diff_design          │
+│   tree.ts          图层树输出：组件映射、格式、字符预算     │
+│   budget.ts        按字符预算减少图层                       │
 │   cache.ts          clear_cache                              │
 │   response.ts       ok / fail 结果包装                       │
 ├─────────────────────────────────────────────────────────────┤
@@ -41,9 +44,12 @@
 │     units.ts          px / rpx 单位换算                      │
 │     compact.ts       精简图层树、提取重复样式               │
 │     native.ts        原生平台（dp / pt）样式                │
+│     format.ts        每行一个图层的文本格式                 │
 │   slices.ts         切图导出（sharp、pdf-lib、@jsquash/jxl）  │
 │   assets.ts         单个资源下载                              │
 │   screenshot.ts     截图下载与缩放                          │
+│   components.ts    设计稿组件 → 代码组件                    │
+│   diff.ts          设计稿快照与对比                         │
 │   http.ts           带超时与大小上限的 HTTP 请求              │
 │   cache.ts          带 TTL 和容量上限的内存缓存               │
 │   url.ts             月维链接解析                             │

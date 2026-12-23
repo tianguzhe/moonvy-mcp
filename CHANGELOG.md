@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- 大纲与 `format: "tree"` 中的 UUID 图层 ID 缩短为本稿内唯一的最短前缀（通常 8 位），所有工具都可直接使用；`json` 格式与落盘记录仍为完整 ID
+- Sketch 来源的下划线常与画面不符，不再写入样式，改为 `unverifiedDecoration` 提示对照截图
+- 字族末尾的字重拆到 `fontWeight`，如 `Alegreya Sans Light` 改为 `Alegreya Sans` + 300
+- 修复带内侧描边的容器使子图层偏移，改用 `outline`
+- 间距 token 忽略超过画板宽度四分之一的留白和不足 1px 的误差；精简树不再展开系统状态栏
+- **行为变更**：`moonvy_get_design` 默认附带图层名大纲和整图，配合 `nodeId` 先整体后局部地读取；首个文本块仍是元数据 JSON，`overview: false` 只返回元数据
+- 新增 `moonvy_diff_design`，与上次保存的基准对比，列出新增、删除和改动的图层（共 19 工具）
+- 新增组件映射：传 `workspaceDir` 时按 `.moonvy-mcp/components.json` 返回 `codeComponents` 与 `unmappedComponents`
+- **行为变更**：图层类工具默认最多返回 45000 字符，超出时标注 `truncatedBy: "maxChars"`；可用 `maxChars` 调整，最大 500000
+- 新增 `format: "tree"`：每个图层一行，相同子树只展开一次；`moonvy_get_ui_spec` 新增 `includeNotes`
+- **返回结构变更**：`moonvy_get_ui_spec` 的 tokens 不再包含 `colorCounts` / `fontSizeCounts` / `spacingCounts`，改由 `moonvy_extract_tokens` 提供
+- **CSS 变更**：居中和外侧描边改用 `outline`（渐变用 `borderImageOutset`），修复图层偏移；多层实线描边全部保留，用 `box-shadow` 表示
+- 文字图层的描边和阴影改为沿字形绘制（`WebkitTextStroke`、`textShadow`），不再画成方框；渐变文字的描边通过 `textStroke` 提示
+- 修复 1px 分割线被描边加粗，改为纯色填充
+- 识别设计变量：节点 `styleNames.variable` 与 tokens `namedStyles`，仅在颜色与变量一致时返回
+- 使用说明补充：设计工具中的大写转换不会导出，需对照截图
+- 修复 Web 输出丢失裁剪（`overflow: hidden`）；新增混合模式；角度渐变改为 `conic-gradient`
+- 修复最上层文字填充隐藏时丢失颜色、`rgb(1, 1, 1)` 等近黑色被识别为白色
+- 修复间距 token 把不相邻图层的距离计入、漏掉真实间距
+- 画板或图层不存在时，报错附带可用画板列表
 - **返回结构变更**：`moonvy_get_tree` / `moonvy_get_ui_spec` / `moonvy_get_tree_by_name` 默认返回精简树，重复样式提取到 `sharedStyles`；传 `detail: "full"` 恢复原结构
 - 缺图不再建议使用占位图或相似图标：`moonvy_get_ui_spec` 新增 `missingImages`，`moonvy_record_missing_images` 同时记录未标切图的图标，并支持用 `nodeIds` 补充遗漏
 - `moonvy_get_screenshot` 查看没有快照的图层时，从祖先快照中裁剪出该图层（`cropped`），不再返回整页；超出画板或无法定位时 `exact` 为 `false`

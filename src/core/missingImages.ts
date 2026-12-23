@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { TRAVERSAL_LIMITS } from "../constants";
+import { STATUS_BAR_RE, TRAVERSAL_LIMITS } from "../constants";
 import { MoonvyError } from "../errors";
 import type { DesignData, GenomeNode } from "../types/moonvy";
 import type { LayerTreeNode, ScopeOptions } from "../types/style";
@@ -48,8 +48,6 @@ const NOTE =
  */
 const PATH_NAME_RE =
   /路径|形状|多边形|三角形|星形|钢笔|\b(path|shape|combined|polygon|triangle|star|vector|union|subtract)\b/i;
-/** 系统状态栏由操作系统绘制，不需要切图。 */
-const STATUS_BAR_RE = /status[\s_-]?bar|状态栏/i;
 
 interface Artwork {
   /** 子树内只有图形，没有文字、切图或缺失的图片。 */

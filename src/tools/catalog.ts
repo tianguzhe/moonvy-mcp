@@ -2,26 +2,25 @@ import { z } from "zod";
 
 import { TRAVERSAL_LIMITS } from "../constants";
 import { searchCatalog, syncCatalog } from "../core/catalog";
-import { compactTree } from "../core/genome/compact";
+import { diffDesign } from "../core/diff";
 import { recordMissingImages } from "../core/missingImages";
 import { MoonvyError } from "../errors";
 import { loadDesign } from "./load";
-import { tool } from "./response";
+import { serialize, textTool, tool } from "./response";
 import {
   designUrlSchema,
   detailSchema,
+  formatSchema,
   frameIdSchema,
   listingLimitSchema,
   maxApiPagesSchema,
+  maxCharsSchema,
   platformSchema,
   scopeNodeIdSchema,
+  workspaceDirSchema,
 } from "./schemas";
+import { renderTree } from "./tree";
 import type { ToolModule } from "./types";
-
-const workspaceDirSchema = z
-  .string()
-  .min(1)
-  .describe("Absolute path of the app project root; index lives in <workspaceDir>/.moonvy-mcp/.");
 
 /** 项目索引工具：sync / search / get_tree_by_name。 */
 export const registerCatalogTools: ToolModule = (server, context) => {
@@ -90,10 +89,12 @@ export const registerCatalogTools: ToolModule = (server, context) => {
         platform: platformSchema,
         maxDepth: z.number().int().min(0).max(TRAVERSAL_LIMITS.hardMaxDepth).default(8),
         maxNodes: z.number().int().min(1).max(TRAVERSAL_LIMITS.hardMaxNodes).default(2_000),
+        format: formatSchema,
+        maxChars: maxCharsSchema,
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(
+    textTool(
       async ({
         name,
         workspaceDir,
@@ -104,13 +105,15 @@ export const registerCatalogTools: ToolModule = (server, context) => {
         platform,
         maxDepth,
         maxNodes,
+        format,
+        maxChars,
       }) => {
         const matches = await searchCatalog(workspaceDir, name, 20);
         const top = matches[0];
-        if (!top) return { status: "not_found", name, candidates: [] };
+        if (!top) return serialize({ status: "not_found", name, candidates: [] });
         const tied = matches.filter((match) => match.score === top.score);
         if (tied.length > 1) {
-          return {
+          return serialize({
             status: "ambiguous",
             name,
             candidates: tied.map((match) => ({
@@ -119,23 +122,16 @@ export const registerCatalogTools: ToolModule = (server, context) => {
               url: match.url,
               score: match.score,
             })),
-          };
+          });
         }
         if (!top.url) throw new MoonvyError("NOT_FOUND", `Catalog entry ${top.name} has no URL.`);
         const { reader } = await loadDesign(context, top.url, platform);
-        const tree = reader.buildTree({
-          frameId,
-          nodeId,
-          withStyle,
-          maxDepth,
-          maxNodes,
-          collapseSlices: detail === "compact",
-        });
-        return {
-          status: "ok",
-          design: { id: top.id, name: top.name, url: top.url },
-          ...(detail === "full" ? tree : compactTree(tree)),
-        };
+        return renderTree(
+          reader,
+          { frameId, nodeId, withStyle, maxDepth, maxNodes },
+          { detail, format, maxChars, workspaceDir },
+          { status: "ok", design: { id: top.id, name: top.name, url: top.url } },
+        );
       },
     ),
   );
@@ -161,6 +157,29 @@ export const registerCatalogTools: ToolModule = (server, context) => {
     tool(async ({ url, workspaceDir, nodeIds }) => {
       const { design, reader } = await loadDesign(context, url);
       return recordMissingImages(workspaceDir, design, reader, nodeIds);
+    }),
+  );
+
+  server.registerTool(
+    "moonvy_diff_design",
+    {
+      title: "Diff a Moonvy design against the last baseline",
+      description:
+        "Show which layers were added, removed or changed since the baseline saved in <workspaceDir>/.moonvy-mcp/snapshots/, with old and new values in source px. The first call saves the baseline. Use it when a designer updates a design that is already implemented; after applying the changes, call it again with saveBaseline=true. Always reads the latest version. If nearly every layer is both added and removed, the layer IDs were regenerated: compare screenshots instead.",
+      inputSchema: {
+        url: designUrlSchema,
+        workspaceDir: workspaceDirSchema,
+        saveBaseline: z
+          .boolean()
+          .default(false)
+          .describe("Replace the baseline with the current version after comparing."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    tool(async ({ url, workspaceDir, saveBaseline }) => {
+      // 对比的目的就是发现刚上传的改动，不能使用缓存。
+      context.client.clearCache();
+      return diffDesign(workspaceDir, await context.client.getDesignData(url), saveBaseline);
     }),
   );
 };

@@ -49,18 +49,18 @@ tool_timeout_sec = 180
 
 本地构建：`bun install && bun run build && bun run test`。
 
-## 工具（18 个）
+## 工具（19 个）
 
 | 工具                           | 用途                                                                                   |
 | ------------------------------ | -------------------------------------------------------------------------------------- |
 | `moonvy_parse_url`             | 校验链接、拆 project/dir/file ID（无需 token）                                         |
 | `moonvy_list_pages`            | BFS 列项目目录与设计文件                                                               |
-| `moonvy_get_design`            | 标题、画板 ID/尺寸、预览、版本                                                         |
+| `moonvy_get_design`            | 第一步：标题、画板、版本 + 图层名大纲 + 整图；`overview: false` 只取元数据             |
 | `moonvy_list_layers`           | 扁平图层索引（找 nodeId）                                                              |
 | `moonvy_get_node_style`        | 单节点精确样式 + 可直接用的 CSS（多段文本全量）                                        |
 | `moonvy_get_tree`              | 嵌套图层树，默认精简；`nodeId` 取子树，`detail: "full"` 取完整样式                     |
 | `moonvy_extract_tokens`        | 样式名/颜色/渐变/字体/字号/行高/圆角/间距/阴影 + 频次，可按范围                        |
-| `moonvy_get_ui_spec`           | 前端首选：meta + tokens + 样式树 + 实现说明一次返回，默认精简                          |
+| `moonvy_get_ui_spec`           | 第二步：传 `nodeId` 精读一个区块，返回 tokens + 样式树 + 实现说明                      |
 | `moonvy_get_folder_layers`     | 一次读取整个项目或文件夹下的所有设计图层，受并发和总量限制                             |
 | `moonvy_list_slices`           | 列已标记切图及 variant                                                                 |
 | `moonvy_export_slices`         | 批量导出 png/jpeg/webp/avif/jxl/svg/pdf × 1/2/3x，不覆盖、逐项容错                     |
@@ -70,19 +70,48 @@ tool_timeout_sec = 180
 | `moonvy_search_designs`        | 按名字/别名/标签搜索引（离线）                                                         |
 | `moonvy_get_tree_by_name`      | 按名字取样式树；重名返回 ambiguous 候选                                                |
 | `moonvy_record_missing_images` | 把未标切图、没有源文件的图片和图标记录到 `<workspace>/.moonvy-mcp/missing-images.json` |
+| `moonvy_diff_design`           | 与上次保存的基准对比，列出新增、删除和改动的图层及新旧值                               |
 | `moonvy_clear_cache`           | 清 genome 内存缓存                                                                     |
 
 ## 推荐工作流
 
 1. 首次：`moonvy_sync_project`（projectUrl + 前端项目绝对路径 workspaceDir），生成 `.moonvy-mcp/catalog.json`；在 `aliases.json` 维护代码文件→设计稿名映射，如 `{"pages/index/index.vue": "首页"}`，也支持一个别名映射到多个设计稿。
 2. 开发时：`moonvy_search_designs` / `moonvy_get_tree_by_name` 按名字、ID、URL、别名或标签取稿，不用贴 UUID 链接。
-3. 还原：`moonvy_get_ui_spec` 拿精确值，别靠看图猜；容器带 `layout` 时按行列、间距和内边距实现，不要照抄绝对坐标；真实颜色常在子节点 `bg`/`text`/`Path` 上。
-   大稿先用 `moonvy_get_tree`（`withStyle: false`）看大纲，再传 `nodeId` 逐块读取；用 `moonvy_get_screenshot` 核对整体观感。
+3. 还原，先整体后局部：
+   - 先用 `moonvy_get_design` 看图层名大纲和整图，选出要实现的区块；目录链接先用 `moonvy_list_pages` 按名字选稿。
+   - 再把区块的图层 ID 作为 `nodeId` 传给 `moonvy_get_ui_spec` 精读，逐块实现；需要放大看时用 `moonvy_get_screenshot`。
+   - 以返回的精确值为准，别靠看图猜；容器带 `layout` 时按行列、间距和内边距实现，不要照抄绝对坐标；真实颜色常在子节点 `bg`/`text`/`Path` 上。
 4. 切图：`moonvy_list_slices` → `moonvy_export_slices`。倍率相对逻辑尺寸，2x 稿里 28px 的图标在 `scales: [1]` 下为 14px。
 5. 缺图跟进：不自制近似图。`moonvy_get_ui_spec` 会在 `missingImages` 列出没有源文件的图片和图标，代码中只留同尺寸空位，用 `moonvy_record_missing_images` 记录后交给 UI 处理；图标按图层名识别，遗漏的用 `nodeIds` 补充；设计师标为切图并重新上传后再次运行，该设计稿的记录会自动移除（缓存 5 分钟，可先 `moonvy_clear_cache`）。
-6. 全量读取：`moonvy_get_folder_layers` 扫描整个文件夹；默认最多返回 2000 个图层，可用 `maxTotalNodes` 调整，并发最多 8。
+6. 复用组件：给 `moonvy_get_ui_spec` / `moonvy_get_tree` 传 `workspaceDir`，按 `.moonvy-mcp/components.json` 返回 `codeComponents`，见下文。
+7. 设计稿更新：实现完成后调用 `moonvy_diff_design` 保存基准；设计师重新上传后再次调用，只改有变化的部分，完成后传 `saveBaseline: true` 更新基准。
+8. 全量读取：`moonvy_get_folder_layers` 扫描整个文件夹；默认最多返回 2000 个图层，可用 `maxTotalNodes` 调整，并发最多 8。
 
-业务项目 `.gitignore` 建议：`.moonvy-mcp/cache/`；设计名敏感则整个 `.moonvy-mcp/` 不提交。catalog 只存白名单字段，不存 token/cookie/原始响应。
+业务项目 `.gitignore` 建议：`.moonvy-mcp/cache/`；`snapshots/` 含设计稿文字和样式，团队共用基准时才提交；设计名敏感则整个 `.moonvy-mcp/` 不提交。catalog 只存白名单字段，不存 token/cookie/原始响应。
+
+## 响应体积
+
+- 图层类工具默认最多返回 45000 字符（`maxChars`），避免客户端把结果转存为文件。超出时先舍弃深层图层并标注 `truncatedBy: "maxChars"`，用 `nodeId` 继续读取即可。
+- `format: "tree"` 每个图层一行，省略自动生成的图层名，完全相同的子树只展开一次（`sameAs`），图层 ID 缩短为前 8 位左右（各工具都能识别），适合模型阅读；默认仍为 `json`，便于程序解析。
+- `implementationNotes` 内容固定，同一会话读过一次后可传 `includeNotes: false`。
+
+## 组件映射
+
+在业务项目的 `.moonvy-mcp/components.json` 中，把设计稿组件名（图层的 `component`）对应到代码组件，AI 会直接复用而不是重写：
+
+```json
+{
+  "video/play": "@/components/PlayIcon",
+  "Button/*": {
+    "import": "@/components/Button",
+    "component": "Button",
+    "usage": "<Button type=\"primary\">文字</Button>",
+    "notes": "变体用 type 区分"
+  }
+}
+```
+
+精确名称优先，其次是最长的 `前缀/*`。未映射的组件列在 `unmappedComponents` 中。
 
 ## Android / iOS
 

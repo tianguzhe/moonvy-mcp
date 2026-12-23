@@ -96,11 +96,16 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
           design,
           {
             frameId,
-            nodeIds,
+            // 模型看到的可能是短 ID，导出逻辑只认完整 ID。
+            nodeIds: nodeIds?.map(reader.fullId),
             outputDir,
             formats,
             scales,
-            rename,
+            rename:
+              rename &&
+              Object.fromEntries(
+                Object.entries(rename).map(([id, name]) => [reader.fullId(id), name]),
+              ),
             groupByFrame,
             platform: platform ?? context.defaultPlatform,
           },

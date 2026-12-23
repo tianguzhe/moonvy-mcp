@@ -17,13 +17,33 @@ interface Rgba {
 
 const toChannel = (value: number): number => Math.max(0, Math.min(255, Math.round(value)));
 
-/** 规范化颜色，通道取值可能是 0-255 或 0-1。 */
-const rgbaChannels = (color: JsonObject): Rgba => {
+/** 颜色对象的通道是否超出归一化范围。 */
+const hasByteChannels = (value: JsonObject): boolean =>
+  [value.r, value.g, value.b].some((channel) => typeof channel === "number" && channel > 1);
+
+/**
+ * 设计稿的颜色通道是否为 0-255。单看一个颜色无法区分 `rgb(1, 1, 1)` 与归一化的白色，
+ * 因此以整张稿为准；找到第一个超出 1 的通道即可停止。
+ */
+export const usesByteChannels = (genome: unknown): boolean => {
+  const stack: unknown[] = [genome];
+  while (stack.length > 0) {
+    const value = stack.pop();
+    if (isRecord(value) && hasByteChannels(value)) return true;
+    if (typeof value === "object" && value !== null) {
+      for (const child of Object.values(value)) stack.push(child);
+    }
+  }
+  return false;
+};
+
+/** 规范化颜色；`byteChannels` 为 false 时按数值猜测通道是 0-255 还是 0-1。 */
+const rgbaChannels = (color: JsonObject, byteChannels: boolean): Rgba => {
   let r = toFiniteNumber(color.r) ?? 0;
   let g = toFiniteNumber(color.g) ?? 0;
   let b = toFiniteNumber(color.b) ?? 0;
-  // 三个通道都不超过 1，说明是归一化取值。
-  if (r <= 1 && g <= 1 && b <= 1) {
+  // 三个通道都不超过 1，视为归一化取值。
+  if (!byteChannels && r <= 1 && g <= 1 && b <= 1) {
     r *= 255;
     g *= 255;
     b *= 255;
@@ -37,9 +57,13 @@ const rgbaChannels = (color: JsonObject): Rgba => {
 };
 
 /** 颜色转为 CSS：不透明时为 `#rrggbb`，否则为 `rgba()`。 */
-export const colorToCss = (color: unknown, opacity: unknown = 1): string | null => {
+export const colorToCss = (
+  color: unknown,
+  opacity: unknown = 1,
+  byteChannels = false,
+): string | null => {
   if (!isRecord(color)) return null;
-  const channels = rgbaChannels(color);
+  const channels = rgbaChannels(color, byteChannels);
   const alpha = clamp(channels.a * (toFiniteNumber(opacity) ?? 1), 0, 1, 1);
   if (alpha < 0.9999) {
     return `rgba(${channels.r}, ${channels.g}, ${channels.b}, ${roundTo(alpha)})`;
@@ -93,11 +117,13 @@ const gradientStopToCss = (
   stop: unknown,
   fillOpacity: unknown,
   cssPosition: number | null | undefined,
+  byteChannels: boolean,
 ): string => {
   const record = asRecord(stop);
   const color = colorToCss(
     record.color ?? stop,
     (toFiniteNumber(record.opacity) ?? 1) * (toFiniteNumber(fillOpacity) ?? 1),
+    byteChannels,
   );
 
   // `undefined` 表示按原始比例计算位置。
@@ -123,7 +149,7 @@ const isUntypedImage = (fill: JsonObject): boolean =>
   Object.keys(fill).every((key) => key === "opacity" || key === "visible");
 
 /** 单个填充的 CSS 值，不可见或无法识别时返回 null。 */
-export const fillToCss = (fill: unknown): string | null => {
+export const fillToCss = (fill: unknown, byteChannels = false): string | null => {
   if (!isRecord(fill) || fill.visible === false) return null;
 
   const opacity = fill.opacity ?? 1;
@@ -133,12 +159,21 @@ export const fillToCss = (fill: unknown): string | null => {
   if (Array.isArray(stops) && stops.length > 0) {
     const kind = String(gradient.type ?? fill.gradientType ?? fill.type ?? "").toLowerCase();
     const isRadial = kind.includes("radial");
-    const prefix = isRadial ? "radial-gradient" : "linear-gradient";
+    const isConic = /angular|conic|sweep/.test(kind);
+    const prefix = isRadial ? "radial-gradient" : isConic ? "conic-gradient" : "linear-gradient";
     const angle = toFiniteNumber(gradient.angle ?? gradient.degree ?? fill.angle ?? fill.degree);
-    const geometry = isRadial ? null : linearGradientGeometry(gradient);
+    const geometry = isRadial || isConic ? null : linearGradientGeometry(gradient);
 
     let head = "";
-    if (!isRadial) {
+    if (isConic) {
+      const from = gradientPoint(gradient.from);
+      const to = gradientPoint(gradient.to);
+      if (from && to) {
+        // `from` 为圆心，`to` 指向起始方向；CSS 的 0deg 朝上，顺时针增加。
+        const start = (Math.atan2(to.x - from.x, from.y - to.y) * 180) / Math.PI;
+        head = `from ${roundTo((start + 360) % 360, 2)}deg at ${roundTo(from.x * 100, 2)}% ${roundTo(from.y * 100, 2)}%, `;
+      }
+    } else if (!isRadial) {
       const cssAngle = geometry?.angle ?? angle;
       if (cssAngle !== null) head = `${roundTo(cssAngle, 2)}deg, `;
     } else {
@@ -167,14 +202,16 @@ export const fillToCss = (fill: unknown): string | null => {
         else if (geometry) cssPosition = (rawPosition * geometry.scale + geometry.offset) * 100;
         else if (fill.gradient) cssPosition = rawPosition * 100;
         else cssPosition = undefined;
-        return gradientStopToCss(stop, opacity, cssPosition);
+        return gradientStopToCss(stop, opacity, cssPosition, byteChannels);
       })
       .filter((part): part is string => part !== "");
 
     return `${prefix}(${head}${cssStops.join(", ")})`;
   }
 
-  if (fill.type === "color" || fill.color) return colorToCss(fill.color ?? fill, opacity);
+  if (fill.type === "color" || fill.color) {
+    return colorToCss(fill.color ?? fill, opacity, byteChannels);
+  }
 
   if (fill.type === "image" || fill.imageHash || fill.hash || isUntypedImage(fill)) {
     return `image:${stringify(fill.imageHash ?? fill.hash ?? fill.id, "unknown")}`;
@@ -183,7 +220,7 @@ export const fillToCss = (fill: unknown): string | null => {
 };
 
 /** 填充的结构化描述。 */
-export const normalizeFillDetail = (fill: unknown): FillStyle => {
+export const normalizeFillDetail = (fill: unknown, byteChannels = false): FillStyle => {
   const record = asRecord(fill);
   const gradient = asRecord(record.gradient ?? record);
   const stops = gradient.stops ?? gradient.gradientStops ?? gradient.colors;
@@ -192,7 +229,7 @@ export const normalizeFillDetail = (fill: unknown): FillStyle => {
     return {
       type: stringify(gradient.type ?? record.type, "gradient"),
       opacity: roundTo(record.opacity ?? 1) ?? 1,
-      css: fillToCss(fill),
+      css: fillToCss(fill, byteChannels),
       gradient: {
         type: stringify(gradient.type ?? record.gradientType, "linear"),
         stops: stops.map((stop) => {
@@ -200,6 +237,7 @@ export const normalizeFillDetail = (fill: unknown): FillStyle => {
           const color = colorToCss(
             entry.color ?? stop,
             (toFiniteNumber(entry.opacity) ?? 1) * (toFiniteNumber(record.opacity) ?? 1),
+            byteChannels,
           );
           return { color, position: roundTo(entry.position ?? entry.offset) };
         }),
@@ -216,7 +254,7 @@ export const normalizeFillDetail = (fill: unknown): FillStyle => {
     return {
       type: "image",
       opacity: roundTo(record.opacity ?? 1) ?? 1,
-      css: fillToCss(fill),
+      css: fillToCss(fill, byteChannels),
       imageHash: stringify(record.imageHash ?? record.hash ?? record.id, "") || null,
     };
   }
@@ -224,6 +262,6 @@ export const normalizeFillDetail = (fill: unknown): FillStyle => {
   return {
     type: stringify(record.type, "color"),
     opacity: roundTo(record.opacity ?? 1) ?? 1,
-    css: fillToCss(fill),
+    css: fillToCss(fill, byteChannels),
   };
 };

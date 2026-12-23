@@ -19,6 +19,13 @@ export { downloadAsset, type DownloadAssetOptions, type DownloadedAsset } from "
 export { createGenomeReader, type FoundNode, type GenomeReader } from "./core/genome/reader";
 export { extractNodeStyle, styleToCss } from "./core/genome/style";
 export { colorToCss, fillToCss } from "./core/genome/fill";
+export { formatTree } from "./core/genome/format";
+export {
+  compareSnapshots,
+  createSnapshot,
+  type DesignDiff,
+  type DesignSnapshot,
+} from "./core/diff";
 export { inferDesignUnits, cssLength } from "./core/genome/units";
 export { MoonvyError, isMoonvyError, type MoonvyErrorCode } from "./errors";
 export { redact, redactSecrets } from "./utils/redact";

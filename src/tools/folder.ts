@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { FOLDER_READ_LIMITS } from "../constants";
 import { toErrorMessage } from "../errors";
+import { takeWithinBudget } from "./budget";
 import { loadDesign } from "./load";
 import { tool } from "./response";
 import {
@@ -9,6 +10,7 @@ import {
   includeHiddenSchema,
   listingLimitSchema,
   maxApiPagesSchema,
+  maxCharsSchema,
   maxNodesSchema,
 } from "./schemas";
 import type { ToolModule } from "./types";
@@ -31,6 +33,11 @@ const maxTotalNodesSchema = z
     `Maximum layers returned across the folder (default ${FOLDER_READ_LIMITS.defaultMaxTotalNodes}).`,
   );
 
+/** 每个文件条目中 `nodeCount`、`truncated`、`layers` 等固定字段的长度。 */
+const ENTRY_OVERHEAD_CHARS = 60;
+/** 汇总字段的长度，含来源链接。 */
+const SUMMARY_CHARS = 600;
+
 const DESIGN_TYPES = new Set(["design", "file", "page", "document"]);
 
 interface FolderFileResult {
@@ -50,7 +57,7 @@ export const registerFolderTools: ToolModule = (server, context) => {
     {
       title: "Read all Moonvy folder layers",
       description:
-        "Read every design file below a Moonvy project or directory and return its flat layer index. Loads are concurrent but bounded, errors are isolated per file, and maxTotalNodes protects the response size.",
+        "Read every design file below a Moonvy project or directory and return its flat layer index. Loads are concurrent but bounded, errors are isolated per file, and maxTotalNodes and maxChars protect the response size.",
       inputSchema: {
         url: designUrlSchema,
         limit: listingLimitSchema,
@@ -59,6 +66,7 @@ export const registerFolderTools: ToolModule = (server, context) => {
         maxTotalNodes: maxTotalNodesSchema,
         concurrency: concurrencySchema,
         includeHidden: includeHiddenSchema,
+        maxChars: maxCharsSchema,
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
@@ -71,6 +79,7 @@ export const registerFolderTools: ToolModule = (server, context) => {
         maxTotalNodes,
         concurrency,
         includeHidden,
+        maxChars,
       }) => {
         const startedAt = Date.now();
         const listing = await context.client.listProjectNodes(url, { limit, maxApiPages });
@@ -78,6 +87,13 @@ export const registerFolderTools: ToolModule = (server, context) => {
         const results: FolderFileResult[] = new Array(files.length);
         let cursor = 0;
         let remaining = maxTotalNodes;
+        // 每个文件无论是否读取都会占一个条目，需先从预算中扣除，剩余部分才用于图层。
+        const entryChars = files.reduce(
+          (total, { id, name, url: fileUrl }) =>
+            total + JSON.stringify({ id, name, url: fileUrl }).length + ENTRY_OVERHEAD_CHARS,
+          SUMMARY_CHARS,
+        );
+        let remainingChars = Math.max(1, maxChars - entryChars);
         let budgetExhausted = false;
 
         const readNext = async (): Promise<void> => {
@@ -113,8 +129,14 @@ export const registerFolderTools: ToolModule = (server, context) => {
                 maxNodes: Math.min(maxNodesPerFile, remaining),
                 includeHidden,
               });
-              const layers = flat.nodes.slice(0, remaining);
+              const { items: layers, chars } = takeWithinBudget(
+                flat.nodes.slice(0, remaining),
+                remainingChars,
+              );
               remaining -= layers.length;
+              remainingChars -= chars;
+              // 字符预算用完后其余文件同样不再读取。
+              if (remainingChars <= 0 || layers.length < flat.nodes.length) remaining = 0;
               if (remaining <= 0) budgetExhausted = true;
               results[index] = {
                 id: file.id,

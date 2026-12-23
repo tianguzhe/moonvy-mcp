@@ -7,7 +7,15 @@ import type {
   TypographyStyle,
 } from "../../types/style";
 import { roundTo } from "../../utils/number";
-import { asArray, asRecord, getString, isRecord, records, stringify } from "../../utils/record";
+import {
+  asArray,
+  asRecord,
+  childrenOf,
+  getString,
+  isRecord,
+  records,
+  stringify,
+} from "../../utils/record";
 import { colorToCss, fillToCss, normalizeFillDetail } from "./fill";
 import { getRect, relativeMetrics } from "./layout";
 import { cssLength, cssNumber } from "./units";
@@ -17,6 +25,26 @@ const linkedStyleName = (genome: Genome, group: string, id: unknown): string | u
   if (id === undefined || id === null || id === "") return undefined;
   const linked = records(asRecord(genome.styles)[group]).find((style) => style.id === id);
   return getString(linked?.name) ?? undefined;
+};
+
+/**
+ * 填充所绑定的设计变量名。设计师可能在绑定后又单独改色，绑定关系却仍保留，
+ * 因此只有颜色与变量的某个模式一致时才返回，否则会误导为使用主题色。
+ */
+const boundVariableName = (
+  genome: Genome,
+  fill: unknown,
+  byteChannels: boolean,
+): string | undefined => {
+  const { varBind, color, type } = asRecord(fill);
+  const variableId = getString(asRecord(asRecord(varBind).color).variableId);
+  if (!variableId || type !== "color") return undefined;
+  const variable = asRecord(asRecord(asRecord(genome.variables).all)[variableId]);
+  const actual = colorToCss(color, 1, byteChannels);
+  const matches = Object.values(asRecord(variable.valuesByMode)).some(
+    (value) => colorToCss(value, 1, byteChannels) === actual,
+  );
+  return matches ? (getString(variable.name) ?? undefined) : undefined;
 };
 
 /** 读取节点自身的填充，没有则取关联样式的填充。 */
@@ -109,6 +137,29 @@ const readFontWeight = (segment: GenomeNode): string | number | null => {
   return null;
 };
 
+/** 名称本身以字重结尾的独立字族，不能拆分。 */
+const WEIGHT_NAMED_FAMILIES = new Set(["arial black"]);
+
+/**
+ * 读取字族。Sketch 会把字重写进字族（`Alegreya Sans Light`），而项目通常按 `Alegreya Sans`
+ * 加字重注册，名称对不上就会退回默认字体。仅当 PostScript 名（`AlegreyaSans-Light`）
+ * 证明末尾确实是字重时才去掉。
+ */
+const readFontFamily = (segment: GenomeNode): string | null => {
+  const fontName = asRecord(segment.fontName);
+  const family = getString(fontName.family) ?? getString(segment.fontFamily);
+  const [base, weight] = (getString(fontName.postscriptName) ?? "").split("-");
+  if (!family || !base || !weight || WEIGHT_NAMED_FAMILIES.has(family.toLowerCase())) return family;
+  if (!FONT_WEIGHT_NAMES.some(([pattern]) => pattern.test(weight))) return family;
+  const squash = (name: string): string => name.replace(/\s+/g, "").toLowerCase();
+  if (squash(family) !== squash(base + weight)) return family;
+  const words = family.split(/\s+/);
+  const length = words.findIndex(
+    (_, index) => squash(words.slice(0, index + 1).join("")) === squash(base),
+  );
+  return length === -1 ? family : words.slice(0, length + 1).join(" ");
+};
+
 /** 片段文字；Sketch 来源只给出在全文中的起止位置。 */
 const readSegmentText = (segment: GenomeNode, fullText: string | null): string | null => {
   const own = getString(segment.text) ?? getString(segment.characters);
@@ -138,8 +189,16 @@ const isSingleLine = (node: GenomeNode, text: string | null, heights: (number | 
   return height > 0 && height < Math.max(...known) * 1.5;
 };
 
+/** 填充从底到顶排列，最后一个可见的填充决定最终颜色。 */
+const topVisibleFill = (fills: readonly unknown[]): unknown =>
+  fills.findLast((fill) => isRecord(fill) && fill.visible !== false);
+
 /** 从首个文本段提取排版信息。 */
-const extractTypography = (node: GenomeNode, genome: Genome): TypographyStyle | null => {
+const extractTypography = (
+  node: GenomeNode,
+  genome: Genome,
+  byteChannels: boolean,
+): TypographyStyle | null => {
   const textbox = asRecord(node.textbox);
   const segment = asRecord(asArray(textbox.segments)[0]);
   const linkedId = node.textLink ?? segment.textLink;
@@ -162,18 +221,17 @@ const extractTypography = (node: GenomeNode, genome: Genome): TypographyStyle | 
   const segments = asArray(textbox.segments).map((raw) => {
     const seg = asRecord(raw);
     const segFills = seg.fills ?? seg.fill;
-    const segFillArr = segFills ? asArray(segFills) : [];
+    const segFill = topVisibleFill(asArray(segFills));
     return {
       text: readSegmentText(seg, text),
-      fontFamily: getString(asRecord(seg.fontName).family) ?? getString(seg.fontFamily),
+      fontFamily: readFontFamily(seg),
       fontSize: roundTo(seg.fontSize),
       fontWeight: readFontWeight(seg),
-      color: segFillArr.length > 0 ? fillToCss(segFillArr.at(-1)) : null,
+      color: fillToCss(segFill, byteChannels),
     };
   });
-  // 填充从底到顶排列，最后一个可见。
-  const topFill = fills.at(-1);
-  const gradient = topFill ? normalizeFillDetail(topFill).gradient : undefined;
+  const topFill = topVisibleFill(fills);
+  const gradient = topFill ? normalizeFillDetail(topFill, byteChannels).gradient : undefined;
   const pixelHeights = [source, ...records(textbox.segments)].map((item) => {
     const { value, unit } = normalizeLineHeight(item.lineHeight);
     return unit === "px" || unit === null ? value : null;
@@ -181,7 +239,7 @@ const extractTypography = (node: GenomeNode, genome: Genome): TypographyStyle | 
   return {
     segments,
     text,
-    fontFamily: getString(fontName.family) ?? getString(source.fontFamily),
+    fontFamily: readFontFamily(source),
     fontStyle: getString(fontName.style) ?? getString(source.fontStyle),
     fontSize: roundTo(source.fontSize),
     fontWeight: readFontWeight(source),
@@ -190,9 +248,11 @@ const extractTypography = (node: GenomeNode, genome: Genome): TypographyStyle | 
     letterSpacing: roundTo(asRecord(source.letterSpacing).value ?? source.letterSpacing),
     textAlign: getString(source.textAlign) ?? getString(textbox.align),
     textDecoration: getString(source.textDecoration),
+    // Sketch 来源的下划线常与画面不符：可能是删除线，也可能根本没有。
+    decorationVerified: asRecord(genome.meta).from !== "sketch",
     postScriptName: getString(fontName.postscriptName),
     singleLine: isSingleLine(node, text, pixelHeights),
-    color: topFill ? fillToCss(topFill) : null,
+    color: fillToCss(topFill, byteChannels),
     ...(gradient ? { gradient } : {}),
   };
 };
@@ -201,13 +261,17 @@ const isGradient = (value: string): boolean => value.includes("gradient(");
 const isImage = (value: string): boolean => value.startsWith("image:");
 
 /** 提取可见描边及其 CSS 简写。 */
-const extractBorders = (node: GenomeNode, units: DesignUnits): BorderStyle[] =>
+const extractBorders = (
+  node: GenomeNode,
+  units: DesignUnits,
+  byteChannels: boolean,
+): BorderStyle[] =>
   asArray(node.strokes ?? node.borders).flatMap((stroke) => {
     if (!isRecord(stroke) || stroke.visible === false) return [];
     const strokeFill =
       records(stroke.fills).find((fill) => fill.visible !== false) ?? stroke.fill ?? stroke;
     const width = roundTo(stroke.w ?? stroke.width ?? node.strokeWidth ?? node.borderWidth);
-    const color = fillToCss(strokeFill);
+    const color = fillToCss(strokeFill, byteChannels);
     const borderStyle = getString(
       stroke.style ?? (asArray(stroke.dash).length > 0 ? "dashed" : "solid"),
     );
@@ -242,7 +306,11 @@ const effectKind = (type: string): EffectStyle["kind"] => {
 };
 
 /** 提取可见的效果。 */
-const extractEffects = (node: GenomeNode, units: DesignUnits): EffectStyle[] =>
+const extractEffects = (
+  node: GenomeNode,
+  units: DesignUnits,
+  byteChannels: boolean,
+): EffectStyle[] =>
   asArray(node.effects ?? node.shadows).flatMap((effect) => {
     if (!isRecord(effect) || effect.visible === false) return [];
     const offset = asRecord(effect.offset);
@@ -252,7 +320,7 @@ const extractEffects = (node: GenomeNode, units: DesignUnits): EffectStyle[] =>
       blur: roundTo(effect.radius ?? effect.blur) ?? 0,
       spread: roundTo(effect.spread) ?? 0,
     };
-    const color = colorToCss(effect.color, effect.opacity ?? 1);
+    const color = colorToCss(effect.color, effect.opacity ?? 1, byteChannels);
     const lengths = Object.values(values).map((value) => cssLength(value, units) ?? "0");
     const type = stringify(effect.type, "shadow");
     const kind = effectKind(type);
@@ -305,13 +373,32 @@ const rotationToCss = (node: GenomeNode): Record<string, string> => {
   return { transform: `rotate(${angle}deg)`, transformOrigin: "0 0" };
 };
 
+/** CSS `mix-blend-mode` 支持的取值，不含默认的 `normal`。 */
+const BLEND_MODES = new Set(
+  "multiply screen overlay darken lighten color-dodge color-burn hard-light soft-light difference exclusion hue saturation color luminosity plus-lighter plus-darker".split(
+    " ",
+  ),
+);
+
+/** 读取混合模式，统一为 CSS 写法；默认值和无法识别的取值返回 null。 */
+const readBlendMode = (node: GenomeNode): string | null => {
+  const mode = stringify(asRecord(node.blend).blendMode ?? node.blendMode)
+    .replace(/([a-z])([A-Z])/g, "$1-$2")
+    .replace(/[\s_]+/g, "-")
+    .toLowerCase();
+  return BLEND_MODES.has(mode) ? mode : null;
+};
+
 /** 计算节点的完整样式，`parent` 为 null 表示画板。 */
 export const extractNodeStyle = (
   genome: Genome,
   node: GenomeNode,
   parent: GenomeNode | null,
   units: DesignUnits,
-  { markBitmaps = false }: { markBitmaps?: boolean } = {},
+  {
+    markBitmaps = false,
+    byteChannels = false,
+  }: { markBitmaps?: boolean; byteChannels?: boolean } = {},
 ): NodeStyle => {
   const visibleFills = resolveLinkedFills(genome, node).filter(
     (fill) => !isRecord(fill) || fill.visible !== false,
@@ -320,9 +407,13 @@ export const extractNodeStyle = (
     markBitmaps && visibleFills.length === 0 && isUnslicedBitmap(node)
       ? [{ type: "image" }]
       : visibleFills;
-  const fillValues = fills.map(fillToCss).filter((value): value is string => value !== null);
-  const fillDetails = fills.map(normalizeFillDetail).filter((fill) => fill.css !== null);
-  const typography = extractTypography(node, genome);
+  const fillValues = fills
+    .map((fill) => fillToCss(fill, byteChannels))
+    .filter((value): value is string => value !== null);
+  const fillDetails = fills
+    .map((fill) => normalizeFillDetail(fill, byteChannels))
+    .filter((fill) => fill.css !== null);
+  const typography = extractTypography(node, genome, byteChannels);
   const opacity = roundTo(asRecord(node.blend).opacity ?? node.opacity) ?? 1;
   const usableFills = fillValues.filter((v) => !v.startsWith("image:"));
   const background =
@@ -341,10 +432,17 @@ export const extractNodeStyle = (
     node.textLink ?? asRecord(asArray(asRecord(node.textbox).segments)[0]).textLink,
   );
 
+  const textFills = asRecord(asArray(asRecord(node.textbox).segments)[0]).fills;
+  const variableName = boundVariableName(
+    genome,
+    topVisibleFill(node.type === "text" ? asArray(textFills) : fills),
+    byteChannels,
+  );
   const styleNames = {
     ...(fillName ? { fill: fillName } : {}),
     ...(textName ? { text: textName } : {}),
     ...(layerName ? { layer: layerName } : {}),
+    ...(variableName ? { variable: variableName } : {}),
   };
   const transform = asRecord(node.transform);
 
@@ -356,21 +454,92 @@ export const extractNodeStyle = (
     background,
     opacity,
     borderRadius: normalizeRadius(node.borderRadius ?? node.cornerRadius ?? node.radii),
-    borders: extractBorders(node, units),
-    effects: extractEffects(node, units),
+    borders: extractBorders(node, units, byteChannels),
+    effects: extractEffects(node, units, byteChannels),
     typography,
     ...(Object.keys(styleNames).length > 0 ? { styleNames } : {}),
     ...(Object.keys(transform).length > 0 ? { transform } : {}),
     visible: isNodeVisible(node),
+    blendMode: readBlendMode(node),
     clipContent: typeof clipContent === "boolean" ? clipContent : null,
     css: {},
   };
-  style.css = { ...styleToCss(style), ...rotationToCss(node) };
+  style.css = {
+    ...styleToCss(style, { hasChildren: childrenOf(node).length > 0 }),
+    ...rotationToCss(node),
+  };
   return style;
 };
 
+/** 单个描边的声明；居中和外侧描边不占用盒子空间，否则图层会偏移或变大。 */
+const strokeToCss = (
+  border: BorderStyle,
+  units: DesignUnits,
+  hasChildren: boolean,
+): Record<string, string> => {
+  const { css, color, cssWidth, position } = border;
+  const outset = position === "outside" ? 1 : position === "center" ? 0.5 : 0;
+  if (css) {
+    const inside = position === "inside";
+    // 绝对定位的子元素从边框内沿算起，容器用 `border` 会使内容整体偏移。
+    if (outset === 0 && !(inside && hasChildren)) {
+      return { border: css, ...(inside ? { boxSizing: "border-box" } : {}) };
+    }
+    return {
+      outline: css,
+      ...(position === "outside"
+        ? {}
+        : {
+            outlineOffset: `${roundTo((cssWidth ?? 0) * (inside ? -1 : -0.5))}${units.cssUnit}`,
+          }),
+    };
+  }
+  if (!color || !isGradient(color) || cssWidth === null) return {};
+  return {
+    border: `${cssWidth}${units.cssUnit} ${border.style ?? "solid"} transparent`,
+    borderImage: `${color} 1`,
+    ...(position === "inside" || outset > 0 ? { boxSizing: "border-box" } : {}),
+    // `outline` 不支持渐变，改为把边框图片向外推。
+    ...(outset > 0 ? { borderImageOutset: `${roundTo(cssWidth * outset)}${units.cssUnit}` } : {}),
+  };
+};
+
+/**
+ * 文字描边沿字形绘制。CSS 描边以轮廓居中，外侧描边需加倍宽度并垫在填充之下。
+ * 渐变文字的填充来自背景，描边会把它盖住，此时不输出，由 `textStroke` 提示另行叠加。
+ */
+const textStrokeToCss = (border: BorderStyle, text: TypographyStyle, units: DesignUnits) => {
+  const { css, color, cssWidth, position } = border;
+  if (!css || cssWidth === null || (text.color && isGradient(text.color))) return {};
+  const outside = position === "outside";
+  return {
+    WebkitTextStroke: `${roundTo(cssWidth * (outside ? 2 : 1))}${units.cssUnit} ${color}`,
+    ...(outside ? { paintOrder: "stroke fill" } : {}),
+  };
+};
+
+/** 直线图层的边界框厚度等于描边宽度且没有填充；给边界框描边会使线条变粗。 */
+const isStraightLine = ({ layout, background }: NodeStyle, border: BorderStyle): boolean =>
+  !background &&
+  border.css !== null &&
+  border.style === "solid" &&
+  Math.min(layout.width, layout.height) === border.width;
+
+/** 多层实线描边无法用 `border` 叠加，改用无模糊的阴影圈表示，从顶到底排列。 */
+const strokeRings = (borders: readonly BorderStyle[], units: DesignUnits): string[] =>
+  borders.toReversed().flatMap(({ color, cssWidth, position }) => {
+    const ring = (width: number, inset: boolean): string =>
+      `${inset ? "inset " : ""}0 0 0 ${roundTo(width)}${units.cssUnit} ${color}`;
+    const width = cssWidth ?? 0;
+    if (position === "center") return [ring(width / 2, true), ring(width / 2, false)];
+    return [ring(width, position !== "outside")];
+  });
+
 /** 把样式转为 CSS 声明。 */
-export const styleToCss = (style: NodeStyle): Record<string, string> => {
+export const styleToCss = (
+  style: NodeStyle,
+  { hasChildren = false }: { hasChildren?: boolean } = {},
+): Record<string, string> => {
   const { layout, units } = style;
   const css: Record<string, string | undefined> = {
     width: cssLength(layout.width, units) ?? undefined,
@@ -391,18 +560,33 @@ export const styleToCss = (style: NodeStyle): Record<string, string> => {
     css.borderRadius = cssLength(radius, units) ?? undefined;
   }
 
-  const border = style.borders[0];
-  if (border?.css) {
-    css.border = border.css;
-  } else if (border?.color && isGradient(border.color) && border.cssWidth !== null) {
-    css.border = `${border.cssWidth}${units.cssUnit} ${border.style ?? "solid"} transparent`;
-    css.borderImage = `${border.color} 1`;
-  }
-  if (css.border && border?.position === "inside") css.boxSizing = "border-box";
+  if (style.blendMode) css.mixBlendMode = style.blendMode;
+  if (style.clipContent) css.overflow = "hidden";
 
-  const shadows = style.effects
-    .filter((effect) => effect.kind === "shadow")
-    .map((effect) => effect.css);
+  const [border] = style.borders;
+  const text = style.typography;
+  const useRings =
+    !text &&
+    style.borders.length > 1 &&
+    style.borders.every((item) => item.css !== null && item.style === "solid");
+  if (border && text) Object.assign(css, textStrokeToCss(border, text, units));
+  else if (border && isStraightLine(style, border)) css.background = border.color ?? undefined;
+  else if (border && !useRings) Object.assign(css, strokeToCss(border, units, hasChildren));
+
+  const shadowEffects = style.effects.filter((effect) => effect.kind === "shadow");
+  const dropShadows = text ? [] : shadowEffects.map((effect) => effect.css);
+  // 文字阴影没有内阴影和扩散半径。
+  const textShadows = text
+    ? shadowEffects
+        .filter((effect) => !effect.inset)
+        .map(({ offsetX, offsetY, blur, color }) =>
+          [
+            ...[offsetX, offsetY, blur].map((value) => cssLength(value, units) ?? "0"),
+            color ?? "rgba(0, 0, 0, 0.2)",
+          ].join(" "),
+        )
+    : [];
+  const shadows = [...(useRings ? strokeRings(style.borders, units) : []), ...dropShadows];
   if (shadows.length > 0) css.boxShadow = shadows.join(", ");
 
   const backdropBlurs = style.effects
@@ -412,9 +596,15 @@ export const styleToCss = (style: NodeStyle): Record<string, string> => {
   const layerBlurs = style.effects
     .filter((effect) => effect.kind === "layer-blur")
     .map((effect) => effect.css);
-  if (layerBlurs.length > 0) css.filter = layerBlurs.join(" ");
+  // `text-shadow` 画在渐变文字的背景之上，会盖住渐变。
+  const isGradientText = text?.color ? isGradient(text.color) : false;
+  if (textShadows.length > 0 && !isGradientText) css.textShadow = textShadows.join(", ");
+  const filters = [
+    ...(isGradientText ? textShadows.map((shadow) => `drop-shadow(${shadow})`) : []),
+    ...layerBlurs,
+  ];
+  if (filters.length > 0) css.filter = filters.join(" ");
 
-  const text = style.typography;
   if (text) {
     if (text.color && isGradient(text.color)) {
       // `color` 不接受渐变，只能把渐变背景裁剪到文字。
@@ -432,7 +622,7 @@ export const styleToCss = (style: NodeStyle): Record<string, string> => {
     css.letterSpacing = cssLength(text.letterSpacing, units) ?? undefined;
     if (text.singleLine) css.whiteSpace = "nowrap";
     if (text.textAlign) css.textAlign = text.textAlign;
-    if (text.textDecoration && text.textDecoration !== "none") {
+    if (text.decorationVerified && text.textDecoration && text.textDecoration !== "none") {
       css.textDecoration = text.textDecoration;
     }
   }
