@@ -193,6 +193,12 @@ export const createMoonvyClient = ({
     maxEntries: DEFAULT_MAX_GENOME_CACHE_ENTRIES,
     now,
   });
+  const designCache: TtlCache<string, DesignData> = createTtlCache<string, DesignData>({
+    ttlMs: config.cacheTtlMs,
+    maxEntries: DEFAULT_MAX_GENOME_CACHE_ENTRIES,
+    now,
+  });
+  const designInflight = new Map<string, Promise<DesignData>>();
 
   const requireToken = (): string => {
     if (!config.token) {
@@ -306,17 +312,33 @@ export const createMoonvyClient = ({
       );
     }
 
-    const node = await fetchNodeFull(ids.projectId, nodeId);
-    const genomeUrl =
-      getString(asRecord(asRecord(asRecord(node.files).genome)).url) ??
-      getString(asRecord(asRecord(asRecord(node.file).genome)).url);
-    if (!genomeUrl) {
-      throw new MoonvyError(
-        "NOT_FOUND",
-        "The selected Moonvy node has no genome file. It may be a folder instead of a design file.",
-      );
+    const cacheKey = ids.cleanUrl;
+    const cached = designCache.get(cacheKey);
+    if (cached) return cached;
+    const pending = designInflight.get(cacheKey);
+    if (pending) return pending;
+
+    const load = (async (): Promise<DesignData> => {
+      const node = await fetchNodeFull(ids.projectId, nodeId);
+      const genomeUrl =
+        getString(asRecord(asRecord(asRecord(node.files).genome)).url) ??
+        getString(asRecord(asRecord(asRecord(node.file).genome)).url);
+      if (!genomeUrl) {
+        throw new MoonvyError(
+          "NOT_FOUND",
+          "The selected Moonvy node has no genome file. It may be a folder instead of a design file.",
+        );
+      }
+      const design = { ids, node, genome: await fetchGenome(genomeUrl) };
+      designCache.set(cacheKey, design);
+      return design;
+    })();
+    designInflight.set(cacheKey, load);
+    try {
+      return await load;
+    } finally {
+      if (designInflight.get(cacheKey) === load) designInflight.delete(cacheKey);
     }
-    return { ids, node, genome: await fetchGenome(genomeUrl) };
   };
 
   return {
@@ -324,6 +346,10 @@ export const createMoonvyClient = ({
     fetchNodeFull,
     listProjectNodes,
     getDesignData,
-    clearCache: () => genomeCache.clear(),
+    clearCache: () => {
+      genomeCache.clear();
+      designCache.clear();
+      designInflight.clear();
+    },
   };
 };

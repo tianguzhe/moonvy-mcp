@@ -90,7 +90,7 @@ describe("createMoonvyClient", () => {
 });
 
 describe("getDesignData", () => {
-  it("loads metadata and genome, and caches the genome across calls", async () => {
+  it("caches metadata and genome across calls", async () => {
     const { fetch, requests } = moonvyFetch();
     const client = createMoonvyClient(deps(fetch));
 
@@ -102,12 +102,20 @@ describe("getDesignData", () => {
     await client.getDesignData(FILE_URL);
     const genomeRequests = requests.filter((r) => r.url === GENOME_URL);
     expect(genomeRequests).toHaveLength(1);
-    // 元数据每次都重新获取。
-    expect(requests.filter((r) => r.url.endsWith("/anynode/get"))).toHaveLength(2);
+    expect(requests.filter((r) => r.url.endsWith("/anynode/get"))).toHaveLength(1);
 
     client.clearCache();
     await client.getDesignData(FILE_URL);
+    expect(requests.filter((r) => r.url.endsWith("/anynode/get"))).toHaveLength(2);
     expect(requests.filter((r) => r.url === GENOME_URL)).toHaveLength(2);
+  });
+
+  it("deduplicates concurrent design loads", async () => {
+    const { fetch, requests } = moonvyFetch();
+    const client = createMoonvyClient(deps(fetch));
+    await Promise.all([client.getDesignData(FILE_URL), client.getDesignData(FILE_URL)]);
+    expect(requests.filter((r) => r.url.endsWith("/anynode/get"))).toHaveLength(1);
+    expect(requests.filter((r) => r.url === GENOME_URL)).toHaveLength(1);
   });
 
   it("expires cached genomes after the configured TTL", async () => {

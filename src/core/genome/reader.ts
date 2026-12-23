@@ -59,32 +59,6 @@ const findContainingPage = (
   return pages.find((page) => containsNode(page, node)) ?? pages[0] ?? null;
 };
 
-/** 按 ID 查找图层：精确匹配优先；实例 ID（`I4:1;4:2`）按最后一段匹配，唯一命中才用，多命中报错。 */
-const findNode = (pages: readonly GenomeNode[], targetId: string): FoundNode | null => {
-  const wanted = targetId.trim();
-  if (!wanted) return null;
-  const shortId = wanted.split(";").pop() ?? wanted;
-  const exact: FoundNode[] = [];
-  const fuzzy: FoundNode[] = [];
-  const visit = (node: GenomeNode, parent: GenomeNode | null): void => {
-    const id = nodeIdOf(node);
-    if (id !== "" && id === wanted) exact.push({ node, parent });
-    else if (id !== "" && (id === shortId || id.split(";").pop() === shortId))
-      fuzzy.push({ node, parent });
-    for (const child of childrenOf(node)) visit(child, node);
-  };
-  for (const page of pages) visit(page, null);
-  if (exact.length > 0) return exact[0] ?? null;
-  if (fuzzy.length === 1) return fuzzy[0] ?? null;
-  if (fuzzy.length > 1) {
-    throw new MoonvyError(
-      "VALIDATION",
-      `Node ID ${wanted} is ambiguous (${fuzzy.length} matches). Use a full exact ID.`,
-    );
-  }
-  return null;
-};
-
 /** 把遍历参数限制在允许范围内，无效时取默认值。 */
 const bounded = (value: number | undefined, fallback: number, min: number, max: number): number => {
   const number = roundTo(value);
@@ -168,9 +142,47 @@ export interface GenomeReader {
 export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): GenomeReader => {
   const pages = getGenomePages(genome);
 
+  // 预先建立节点索引，避免每次取样式都从根节点重复遍历整棵树。
+  const pageByNode = new WeakMap<GenomeNode, GenomeNode>();
+  const exactById = new Map<string, FoundNode>();
+  const fuzzyById = new Map<string, FoundNode[]>();
+  const indexNode = (node: GenomeNode, parent: GenomeNode | null, page: GenomeNode): void => {
+    pageByNode.set(node, page);
+    const id = nodeIdOf(node);
+    if (id !== "") {
+      const found = { node, parent };
+      if (!exactById.has(id)) exactById.set(id, found);
+      const shortId = id.split(";").pop() ?? id;
+      const matches = fuzzyById.get(shortId) ?? [];
+      matches.push(found);
+      fuzzyById.set(shortId, matches);
+    }
+    for (const child of childrenOf(node)) indexNode(child, node, page);
+  };
+  for (const page of pages) indexNode(page, null, page);
+
   const unitsFor = (node: GenomeNode | null): DesignUnits => {
-    const page = findContainingPage(pages, node);
+    const page = node
+      ? (pageByNode.get(node) ?? findContainingPage(pages, node))
+      : (pages[0] ?? null);
     return inferDesignUnits(getRect(page).width, unitConfig);
+  };
+
+  const findNode = (targetId: string): FoundNode | null => {
+    const wanted = targetId.trim();
+    if (!wanted) return null;
+    const exact = exactById.get(wanted);
+    if (exact) return exact;
+    const shortId = wanted.split(";").pop() ?? wanted;
+    const fuzzy = fuzzyById.get(shortId) ?? [];
+    if (fuzzy.length === 1) return fuzzy[0] ?? null;
+    if (fuzzy.length > 1) {
+      throw new MoonvyError(
+        "VALIDATION",
+        `Node ID ${wanted} is ambiguous (${fuzzy.length} matches). Use a full exact ID.`,
+      );
+    }
+    return null;
   };
 
   const extractNodeStyleFor = (node: GenomeNode, parent: GenomeNode | null = null): NodeStyle =>
@@ -394,7 +406,7 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
     pages,
     pagesInScope: (frameId) => pagesInScope(pages, frameId),
     unitsFor,
-    findNode: (targetId) => findNode(pages, targetId),
+    findNode,
     extractNodeStyle: extractNodeStyleFor,
     flatten,
     buildTree,
