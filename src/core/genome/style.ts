@@ -293,6 +293,18 @@ const layeredBackground = (fills: readonly string[]): string =>
 export const isNodeVisible = (node: GenomeNode): boolean =>
   node.visible !== false && node.hidden !== true && asRecord(node.blend).visible !== false;
 
+/**
+ * `rect` 的 x/y 是旋转后左上角的位置，宽高是旋转前的尺寸，因此必须绕左上角旋转；
+ * CSS 默认绕中心旋转，会使图层偏移。
+ * 翻转的基准点未经确认，切图则可能已包含旋转，这两种情况只保留原始 `transform`。
+ */
+const rotationToCss = (node: GenomeNode): Record<string, string> => {
+  const { rotate, flipH, flipV } = asRecord(node.transform);
+  const angle = roundTo(rotate);
+  if (!angle || flipH || flipV || Object.keys(asRecord(node.slices)).length > 0) return {};
+  return { transform: `rotate(${angle}deg)`, transformOrigin: "0 0" };
+};
+
 /** 计算节点的完整样式，`parent` 为 null 表示画板。 */
 export const extractNodeStyle = (
   genome: Genome,
@@ -353,7 +365,7 @@ export const extractNodeStyle = (
     clipContent: typeof clipContent === "boolean" ? clipContent : null,
     css: {},
   };
-  style.css = styleToCss(style);
+  style.css = { ...styleToCss(style), ...rotationToCss(node) };
   return style;
 };
 
@@ -373,9 +385,9 @@ export const styleToCss = (style: NodeStyle): Record<string, string> => {
   if (style.opacity !== 1) css.opacity = String(style.opacity);
 
   const radius = style.borderRadius;
-  if (Array.isArray(radius)) {
+  if (Array.isArray(radius) && radius.some((value) => value !== 0)) {
     css.borderRadius = radius.map((value) => cssLength(value, units)).join(" ");
-  } else if (radius !== null) {
+  } else if (radius !== null && !Array.isArray(radius) && radius !== 0) {
     css.borderRadius = cssLength(radius, units) ?? undefined;
   }
 

@@ -3,6 +3,9 @@
 ## Unreleased
 
 - **返回结构变更**：`moonvy_get_tree` / `moonvy_get_ui_spec` / `moonvy_get_tree_by_name` 默认返回精简树，重复样式提取到 `sharedStyles`；传 `detail: "full"` 恢复原结构
+- `moonvy_get_screenshot` 查看没有快照的图层时，从祖先快照中裁剪出该图层（`cropped`），不再返回整页；超出画板或无法定位时 `exact` 为 `false`
+- 旋转换算为 CSS `transform` 与 `transformOrigin: 0 0`，修复角标等旋转图层错位；不再输出无效的零圆角
+- 使用说明补充：Sketch 稿的删除线会被记为下划线、未标切图的路径没有形状数据
 - 精简树新增 `layout`：从坐标推断行列、间距、对齐和内边距，可嵌套；底色上的单个内容（按钮、标签）给出内边距和居中方式；图层重叠、旋转或排列不明确时不返回
 - **返回结构变更**：精简树不再展开切图内部的图形，只返回 `childCount`；含文字或嵌套切图的除外，用 `nodeId` 或 `detail: "full"` 可查看
 - 图层树超出 `maxNodes` 时改为优先保留浅层，并在不完整的图层上标注 `childCount`，不再丢失页面后半部分；`childCount` 不再计入隐藏图层

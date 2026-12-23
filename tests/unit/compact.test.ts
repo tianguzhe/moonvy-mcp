@@ -55,9 +55,13 @@ describe("compactTree", () => {
       hasSlice: true,
       component: "video/play",
     });
-    expect(children.find((node) => node.id === SKETCH_IDS.button)?.transform).toEqual({
-      rotate: -90,
-    });
+    // 旋转已写入 CSS，不再重复返回原始值，避免被应用两次。
+    const rotated = children.find((node) => node.id === SKETCH_IDS.button);
+    expect(rotated?.css?.transform).toBe("rotate(-90deg)");
+    expect(rotated).not.toHaveProperty("transform");
+    const native = createGenomeReader(sketchGenome, { ...DEFAULT_UNIT_CONFIG, platform: "ios" });
+    const [iosButton] = compactTree(native.buildTree({ nodeId: SKETCH_IDS.button })).tree;
+    expect(iosButton?.transform).toEqual({ rotate: -90 });
   });
 
   it("hoists repeated styles and keeps geometry on each node", () => {

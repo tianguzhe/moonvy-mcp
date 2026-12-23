@@ -61,7 +61,9 @@ const COMMON_NOTES = [
   "Spacing tokens are inferred from parent padding and positive gaps between siblings.",
   "Nodes with hasSlice have exportable artwork: use moonvy_export_slices for icons and illustrations, but build plain shapes in code when the style already describes them (solid or gradient fill, radius, no images). Use moonvy_download_asset for snapshots and image fills.",
   "image:unknown is a picture that was not marked as a slice in Moonvy, so no source file exists; pictures with hasSlice are unaffected. Use a placeholder, check moonvy_get_screenshot, and call moonvy_record_missing_images with the project root as workspaceDir so the gaps are tracked.",
-  "transform (rotate, flipH, flipV) is the raw design value and is not applied to the style.",
+  "transform (rotate, flipH, flipV) is the raw design value and is not applied to the style. rotate is clockwise degrees around the top left corner of the layer, not its center.",
+  "Text underlines may be wrong: designs from Sketch report strikethrough (such as an old price) as underline. Check moonvy_get_screenshot before drawing one.",
+  "Paths have no geometry: layers without hasSlice named like Path, Shape, Combined Shape, Oval, 路径, 形状 or 椭圆形 only carry a bounding box with fill or border. Never draw them as rectangles; reuse a project icon, or ask for the icon to be marked as a slice. An oval is border-radius 50%.",
 ] as const;
 
 const notesFor = (platform: Platform): string[] => [

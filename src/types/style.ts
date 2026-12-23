@@ -167,7 +167,7 @@ export interface NodeStyle {
   typography: TypographyStyle | null;
   /** 关联的设计样式名；未关联或样式无名称时省略。 */
   styleNames?: { fill?: string; text?: string; layer?: string };
-  /** 设计稿的原始变换（`rotate`、`flipH`、`flipV`），未换算进 CSS。 */
+  /** 设计稿的原始变换（`rotate`、`flipH`、`flipV`）；单纯的旋转已换算进 CSS，旋转以左上角为中心。 */
   transform?: JsonObject;
   visible: boolean;
   clipContent: boolean | null;

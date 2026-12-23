@@ -50,7 +50,7 @@ export interface CompactNode {
   layout?: CompactLayout;
   hasSlice?: true;
   component?: string;
-  /** 原始变换，未换算进样式。 */
+  /** 原始变换；已换算进 `css` 时省略，避免重复应用。 */
   transform?: JsonObject;
   /** 图片填充占位，无法用样式表达。 */
   images?: string[];
@@ -168,7 +168,8 @@ export const compactTree = ({ tree, ...summary }: LayerTree): CompactTree => {
     }
     if (!style.visible) output.hidden = true;
     if (style.styleNames) output.styleNames = style.styleNames;
-    if (style.transform) output.transform = style.transform;
+    if (style.transform && (isNative(style) || !style.css.transform))
+      output.transform = style.transform;
     const images = style.fills.filter((fill) => fill.startsWith("image:"));
     if (images.length > 0) output.images = images;
     const segments = segmentsOf(style);

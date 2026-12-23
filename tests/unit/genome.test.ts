@@ -392,6 +392,29 @@ describe("line heights", () => {
     expect(tokens.lineHeightDetails.some((t) => t.unit === "px" && t.css === "300rpx")).toBe(true);
   });
 
+  it("omits radius declarations that have no effect", () => {
+    const css = (borderRadius: unknown) => styleForNode({ id: "radius", borderRadius }).style.css;
+    expect(css(0)).not.toHaveProperty("borderRadius");
+    expect(css([0, 0, 0, 0])).not.toHaveProperty("borderRadius");
+    expect(css([0, 4, 0, 0]).borderRadius).toBe("0rpx 8rpx 0rpx 0rpx");
+  });
+
+  it("rotates around the top left corner, which is what rect describes", () => {
+    const css = (extra: object) => styleForNode({ id: "ribbon", ...extra }).style.css;
+    expect(css({ transform: { rotate: 45 } })).toMatchObject({
+      transform: "rotate(45deg)",
+      transformOrigin: "0 0",
+    });
+    // 翻转的基准点未经确认，切图则可能已包含旋转：都只保留原始值。
+    for (const extra of [
+      { transform: { rotate: 0 } },
+      { transform: { rotate: 45, flipH: true } },
+      { transform: { rotate: 45 }, slices: { base: { id: "hash" } } },
+    ]) {
+      expect(css(extra)).not.toHaveProperty("transform");
+    }
+  });
+
   it("emits valid CSS for gradient strokes and none for image strokes", () => {
     const stroke = (fill: object) =>
       styleForNode(

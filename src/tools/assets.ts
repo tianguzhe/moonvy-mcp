@@ -155,7 +155,7 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
     {
       title: "Get Moonvy screenshot",
       description:
-        "Return a rendered image of a layer, or of the whole design when nodeId is omitted, to check the overall look before and after implementing. If the layer has no snapshot of its own, the nearest ancestor's is returned with exact=false.",
+        "Return a rendered image of a layer, or of the whole design when nodeId is omitted, to check the overall look before and after implementing. If the layer has no snapshot of its own, it is cropped out of the nearest ancestor's (cropped=true), so overlapping layers are visible too. exact=false means the image shows more or less than the layer: it is partly outside the artboard, or could not be located and the whole ancestor is returned.",
       inputSchema: {
         url: designUrlSchema,
         nodeId: z
