@@ -1,15 +1,17 @@
 import type { GenomeReader } from "../core/genome/reader";
 import { isMoonvyError, MoonvyError } from "../errors";
 import type { DesignData } from "../types/moonvy";
+import type { Platform } from "../types/style";
 import type { ToolContext } from "./types";
 
 /** 加载设计稿并创建 genome 读取器。 */
 export const loadDesign = async (
   context: Pick<ToolContext, "client" | "createReader">,
   url: string,
+  platform?: Platform,
 ): Promise<{ design: DesignData; reader: GenomeReader }> => {
   const design = await context.client.getDesignData(url);
-  return { design, reader: context.createReader(design.genome) };
+  return { design, reader: context.createReader(design.genome, platform) };
 };
 
 /** 在链接指向的设计稿中查找图层；链接不是设计稿或图层不存在时返回 null。 */

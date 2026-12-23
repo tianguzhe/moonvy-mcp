@@ -12,6 +12,7 @@ import {
   designUrlSchema,
   frameIdSchema,
   outputDirSchema,
+  platformSchema,
   sliceFormatSchema,
   sliceScaleSchema,
 } from "./schemas";
@@ -60,8 +61,13 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
         scales: z
           .array(sliceScaleSchema)
           .min(1)
-          .default([1])
-          .describe("Scale factors for raster and PDF output (default 1)."),
+          .optional()
+          .describe(
+            "Density factors for raster and PDF output, relative to logical size (a 28px icon in a @2x design is 14px at 1). Defaults: web [1], ios [2, 3], android [2, 3, 4]. For web, include 2 or 3 so phones stay sharp.",
+          ),
+        platform: platformSchema.describe(
+          "Target platform. android writes drawable-<density>/ folders with valid resource names (one raster format per call); web and ios use @2x style suffixes.",
+        ),
         rename: z
           .record(z.string(), z.string().min(1))
           .optional()
@@ -73,14 +79,35 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
-    tool(async ({ url, frameId, nodeIds, outputDir, formats, scales, rename, groupByFrame }) => {
-      const { design, reader } = await loadDesign(context, url);
-      return exportSlices(
-        design,
-        { frameId, nodeIds, outputDir, formats, scales, rename, groupByFrame },
-        { reader, fetchImpl: context.fetchImpl },
-      );
-    }),
+    tool(
+      async ({
+        url,
+        frameId,
+        nodeIds,
+        outputDir,
+        formats,
+        scales,
+        rename,
+        groupByFrame,
+        platform,
+      }) => {
+        const { design, reader } = await loadDesign(context, url);
+        return exportSlices(
+          design,
+          {
+            frameId,
+            nodeIds,
+            outputDir,
+            formats,
+            scales,
+            rename,
+            groupByFrame,
+            platform: platform ?? context.defaultPlatform,
+          },
+          { reader, fetchImpl: context.fetchImpl },
+        );
+      },
+    ),
   );
 
   server.registerTool(

@@ -78,11 +78,19 @@ tool_timeout_sec = 180
 2. 开发时：`moonvy_search_designs` / `moonvy_get_tree_by_name` 按名字、ID、URL、别名或标签取稿，不用贴 UUID 链接。
 3. 还原：`moonvy_get_ui_spec` 拿精确值，别靠看图猜；真实颜色常在子节点 `bg`/`text`/`Path` 上。
    大稿先用 `moonvy_get_tree`（`withStyle: false`）看大纲，再传 `nodeId` 逐块读取；用 `moonvy_get_screenshot` 核对整体观感。
-4. 切图：`moonvy_list_slices` → `moonvy_export_slices`。
+4. 切图：`moonvy_list_slices` → `moonvy_export_slices`。倍率相对逻辑尺寸，2x 稿里 28px 的图标在 `scales: [1]` 下为 14px。
 5. 缺图跟进：遇到 `image:unknown` 时用 `moonvy_record_missing_images` 记录；设计师标为切图并重新上传后再次运行，该设计稿的记录会自动移除（缓存 5 分钟，可先 `moonvy_clear_cache`）。
 6. 全量读取：`moonvy_get_folder_layers` 扫描整个文件夹；默认最多返回 2000 个图层，可用 `maxTotalNodes` 调整，并发最多 8。
 
 业务项目 `.gitignore` 建议：`.moonvy-mcp/cache/`；设计名敏感则整个 `.moonvy-mcp/` 不提交。catalog 只存白名单字段，不存 token/cookie/原始响应。
+
+## Android / iOS
+
+给设计稿工具传 `platform: "android"` 或 `"ios"`（或用 `MOONVY_PLATFORM` 设默认值），返回结构化样式而不是 CSS：
+
+- 位置、尺寸、圆角、阴影、字号等直接换算为 dp / pt，倍率读取设计稿自带的 `designRatio`；缺失时按 1x 处理，可用 `MOONVY_DESIGN_RATIO` 指定。
+- 渐变保留 `from` / `to` 控制点，可直接对应 SwiftUI 的 `startPoint` / `endPoint`；文字附带 iOS 所需的 `postScriptName`。
+- `moonvy_export_slices` 在 Android 下写入 `drawable-xhdpi` 等目录并转换为合法资源名，在 iOS 下输出 `@2x` / `@3x`。
 
 ## 环境变量
 
@@ -95,6 +103,8 @@ tool_timeout_sec = 180
 | `MOONVY_CSS_UNIT`                      | 否   | `auto`（默认）/ `px` / `rpx`；≤750px 画板自动 rpx                                                                 |
 | `MOONVY_RPX_BASE_WIDTH`                | 否   | 默认 750                                                                                                          |
 | `MOONVY_RPX_SCALE`                     | 否   | 固定 `1px = N rpx` 系数                                                                                           |
+| `MOONVY_PLATFORM`                      | 否   | 默认目标平台：`web`（默认）/ `android` / `ios`                                                                    |
+| `MOONVY_DESIGN_RATIO`                  | 否   | 设计稿倍率，如 `2`；默认读取设计稿元数据，仅用于 Android / iOS                                                    |
 | `MOONVY_CACHE_TTL_MS`                  | 否   | genome 缓存，默认 300000                                                                                          |
 | `MOONVY_MAX_GENOME_BYTES`              | 否   | 下载上限，默认 50MB                                                                                               |
 | `MOONVY_MAX_GENOME_UNCOMPRESSED_BYTES` | 否   | 解压后上限，默认 200MB                                                                                            |

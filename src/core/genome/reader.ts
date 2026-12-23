@@ -79,8 +79,6 @@ const pagesInScope = (
   return scoped;
 };
 
-const isShadow = (effect: EffectStyle): boolean => effect.type.toLowerCase().includes("shadow");
-
 /** 收集间距：子图层到父图层边缘的距离，以及相邻图层间的间隙。 */
 const collectSpacing = (node: GenomeNode, values: number[]): void => {
   const children = childrenOf(node).filter(
@@ -165,8 +163,11 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
   const pageByNode = new WeakMap<GenomeNode, GenomeNode>();
   const exactById = new Map<string, FoundNode>();
   const fuzzyById = new Map<string, FoundNode[]>();
+  // 其他来源的设计稿可能完全没有 `subType`，此时不能据此判断位图。
+  let hasSubTypes = false;
   const indexNode = (node: GenomeNode, parent: GenomeNode | null, page: GenomeNode): void => {
     pageByNode.set(node, page);
+    if (node.subType !== undefined) hasSubTypes = true;
     const id = nodeIdOf(node);
     if (id !== "") {
       const found = { node, parent };
@@ -180,11 +181,12 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
   };
   for (const page of pages) indexNode(page, null, page);
 
+  const designMeta = asRecord(asRecord(genome).meta);
   const unitsFor = (node: GenomeNode | null): DesignUnits => {
     const page = node
       ? (pageByNode.get(node) ?? findContainingPage(pages, node))
       : (pages[0] ?? null);
-    return inferDesignUnits(getRect(page).width, unitConfig);
+    return inferDesignUnits(getRect(page).width, unitConfig, designMeta.designRatio);
   };
 
   const findNode = (targetId: string): FoundNode | null => {
@@ -215,7 +217,9 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
   };
 
   const extractNodeStyleFor = (node: GenomeNode, parent: GenomeNode | null = null): NodeStyle =>
-    extractNodeStyle(asRecord(genome), node, parent, unitsFor(node));
+    extractNodeStyle(asRecord(genome), node, parent, unitsFor(node), {
+      markBitmaps: hasSubTypes,
+    });
 
   const computeFlatten = (options: TraversalOptions = {}): FlatLayerIndex => {
     const maxNodes = bounded(
@@ -391,7 +395,7 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
       if (Array.isArray(radius)) radii.push(...radius);
       else if (radius !== null) radii.push(radius);
 
-      shadows.push(...style.effects.filter(isShadow));
+      shadows.push(...style.effects.filter((effect) => effect.kind === "shadow"));
       for (const child of childrenOf(node)) visit(child);
     };
 
@@ -512,6 +516,8 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
       frameCount: frames.length,
       frames,
       units: unitsFor(null),
+      designRatio: roundTo(designMeta.designRatio),
+      designPlatform: getString(designMeta.designPlatform),
       preview: getString(preview.large) ?? getString(preview.normal),
       updatedAt: isScalar(rawUpdatedAt) ? rawUpdatedAt : null,
       version: {

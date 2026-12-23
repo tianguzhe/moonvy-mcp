@@ -1,19 +1,32 @@
-import { DEFAULT_RPX_BASE_WIDTH } from "../constants";
+import { DEFAULT_RPX_BASE_WIDTH, type PLATFORMS } from "../constants";
 import type { JsonObject } from "./moonvy";
 
-/** 生成的 CSS 单位。 */
-export type CssUnit = "px" | "rpx";
+/** 目标平台。 */
+export type Platform = (typeof PLATFORMS)[number];
+
+/** 输出长度的单位：web 为 px / rpx，Android 为 dp，iOS 为 pt。 */
+export type CssUnit = "px" | "rpx" | "dp" | "pt";
 
 /** 单位配置。 */
 export interface UnitConfig {
   /** `auto`：宽度不超过 `rpxBaseWidth` 的画板使用 rpx。 */
-  cssUnit: "auto" | CssUnit;
+  cssUnit: "auto" | "px" | "rpx";
   rpxBaseWidth: number;
   /** 固定换算系数；为 `null` 时按画板宽度推算。 */
   rpxScale: number | null;
+  /** 默认 `web`；`android`、`ios` 忽略上面的 CSS 单位配置。 */
+  platform?: Platform;
+  /** 设计稿倍率（2 表示 750 宽对应 375pt）；为空时读取设计稿元数据。 */
+  designRatio?: number | null;
 }
 
-export type UnitStrategy = "auto-from-artboard-width" | "configured";
+export type UnitStrategy =
+  | "auto-from-artboard-width"
+  | "configured"
+  /** 来自设计稿元数据。 */
+  | "design-ratio"
+  /** 设计稿未提供倍率，按 1x 处理。 */
+  | "assumed-1x";
 
 /** 源像素坐标下的矩形。 */
 export interface Rect {
@@ -95,6 +108,8 @@ export interface BorderStyle {
 
 export interface EffectStyle {
   type: string;
+  kind: "shadow" | "background-blur" | "layer-blur" | "other";
+  inset: boolean;
   color: string | null;
   offsetX: number;
   offsetY: number;
@@ -118,6 +133,11 @@ export interface TypographyStyle {
   letterSpacing: number | null;
   textAlign: string | null;
   textDecoration: string | null;
+  postScriptName: string | null;
+  /** `color` 为渐变时的结构化描述。 */
+  gradient?: GradientStyle;
+  /** 设计稿中只占一行；换用其他字体时也不应折行。 */
+  singleLine: boolean;
   color: string | null;
   /** 全部文本段（多段富文本），CSS 取首段。 */
   segments?: TypographySegment[];
@@ -240,6 +260,10 @@ export interface DesignMeta {
   frameCount: number;
   frames: DesignFrameMeta[];
   units: DesignUnits;
+  /** 设计稿倍率，如 2 表示 @2x。 */
+  designRatio: number | null;
+  /** 设计师上传时选择的平台，不一定是实际开发平台。 */
+  designPlatform: string | null;
   preview: string | null;
   updatedAt: string | number | null;
   version: {

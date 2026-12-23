@@ -1,5 +1,16 @@
 import type { JsonObject } from "../../types/moonvy";
-import type { LayerTree, LayerTreeNode, TypographySegment } from "../../types/style";
+import type { LayerTree, LayerTreeNode, NodeStyle } from "../../types/style";
+import { toNativeLength, toNativeStyle } from "./native";
+import { cssLength } from "./units";
+
+/** 富文本片段，字号已换算为输出单位。 */
+export interface CompactSegment {
+  text: string | null;
+  fontFamily: string | null;
+  fontSize: string | number | null;
+  fontWeight: string | number | null;
+  color: string | null;
+}
 
 /** 精简后的图层节点，只保留实现界面所需的信息。 */
 export interface CompactNode {
@@ -8,19 +19,24 @@ export interface CompactNode {
   type: string;
   text?: string;
   hidden?: true;
+  /** 仅 web：CSS 声明，`left` / `top` 相对父图层。 */
   css?: Record<string, string>;
-  /** 指向 `sharedStyles` 的键，需与 `css` 合并。 */
+  /** 仅 android / ios：相对父图层的位置与尺寸。 */
+  frame?: { x: number; y: number; width: number; height: number };
+  /** 仅 android / ios：外观，结构见 `NativeStyle`。 */
+  style?: object;
+  /** 指向 `sharedStyles` 的键，需与 `css` 或 `style` 合并。 */
   styleRef?: string;
   /** 设计稿中的样式名，如 `Brand/Primary`。 */
   styleNames?: { fill?: string; text?: string; layer?: string };
   hasSlice?: true;
   component?: string;
-  /** 原始变换，未换算进 CSS。 */
+  /** 原始变换，未换算进样式。 */
   transform?: JsonObject;
-  /** 图片填充占位，无法用 CSS 表达。 */
+  /** 图片填充占位，无法用样式表达。 */
   images?: string[];
-  /** 仅多段富文本返回，单段信息已在 CSS 中。 */
-  segments?: TypographySegment[];
+  /** 仅多段富文本返回，单段信息已在样式中。 */
+  segments?: CompactSegment[];
   relativeX?: number;
   relativeY?: number;
   width?: number;
@@ -30,36 +46,98 @@ export interface CompactNode {
 }
 
 export interface CompactTree extends Omit<LayerTree, "tree"> {
-  /** 被两个及以上节点使用的 CSS。 */
-  sharedStyles: Record<string, Record<string, string>>;
+  /** 设计稿像素与输出单位的换算，如 `1px = 0.5dp`。 */
+  units?: string;
+  /** 被两个及以上节点使用的外观。 */
+  sharedStyles: Record<string, object>;
   tree: CompactNode[];
 }
 
 /** 每个节点各不相同的声明，留在节点上，避免相同外观因位置不同而无法复用。 */
-const GEOMETRY_KEYS = new Set(["width", "height", "left", "top", "position"]);
+const GEOMETRY_KEYS = new Set(["width", "height", "left", "top"]);
 
-const splitCss = (css: Record<string, string>) => {
-  const entries = Object.entries(css);
+const isNative = (style: NodeStyle): boolean =>
+  style.units.cssUnit === "dp" || style.units.cssUnit === "pt";
+
+/** 除位置和尺寸外的外观。`position` 对所有节点都是 absolute，由使用说明统一交代。 */
+const visualOf = (style: NodeStyle): object =>
+  isNative(style)
+    ? toNativeStyle(style)
+    : Object.fromEntries(
+        Object.entries(style.css).filter(([key]) => !GEOMETRY_KEYS.has(key) && key !== "position"),
+      );
+
+const geometryOf = (style: NodeStyle): Pick<CompactNode, "css" | "frame"> => {
+  if (!isNative(style)) {
+    return {
+      css: Object.fromEntries(Object.entries(style.css).filter(([key]) => GEOMETRY_KEYS.has(key))),
+    };
+  }
+  const { layout, units } = style;
+  const length = (value: number): number => toNativeLength(value, units.scale) ?? 0;
   return {
-    geometry: Object.fromEntries(entries.filter(([key]) => GEOMETRY_KEYS.has(key))),
-    visual: Object.fromEntries(entries.filter(([key]) => !GEOMETRY_KEYS.has(key))),
+    frame: {
+      x: length(layout.relativeX),
+      y: length(layout.relativeY),
+      width: length(layout.width),
+      height: length(layout.height),
+    },
   };
 };
 
+const segmentsOf = (style: NodeStyle): CompactSegment[] =>
+  (style.typography?.segments ?? []).map((segment) => ({
+    ...segment,
+    fontSize: isNative(style)
+      ? toNativeLength(segment.fontSize, style.units.scale)
+      : cssLength(segment.fontSize, style.units),
+  }));
+
 /** 把完整图层树压缩为适合模型阅读的形式，并提取重复样式。 */
 export const compactTree = ({ tree, ...summary }: LayerTree): CompactTree => {
+  const visuals = new Map<LayerTreeNode, { visual: object; key: string }>();
   const uses = new Map<string, number>();
-  const count = (node: LayerTreeNode): void => {
+  const collect = (node: LayerTreeNode): void => {
     if (node.style) {
-      const key = JSON.stringify(splitCss(node.style.css).visual);
+      const visual = visualOf(node.style);
+      const key = JSON.stringify(visual);
+      visuals.set(node, { visual, key });
       uses.set(key, (uses.get(key) ?? 0) + 1);
     }
-    node.children?.forEach(count);
+    node.children?.forEach(collect);
   };
-  tree.forEach(count);
+  tree.forEach(collect);
 
   const sharedStyles: CompactTree["sharedStyles"] = {};
   const refs = new Map<string, string>();
+
+  const applyStyle = (output: CompactNode, node: LayerTreeNode, style: NodeStyle): void => {
+    const geometry = geometryOf(style);
+    Object.assign(output, geometry);
+    const { visual, key } = visuals.get(node) ?? { visual: {}, key: "{}" };
+    if (Object.keys(visual).length > 0) {
+      if ((uses.get(key) ?? 0) > 1) {
+        let ref = refs.get(key);
+        if (!ref) {
+          ref = `s${refs.size + 1}`;
+          refs.set(key, ref);
+          sharedStyles[ref] = visual;
+        }
+        output.styleRef = ref;
+      } else if (geometry.css) {
+        output.css = { ...geometry.css, ...visual };
+      } else {
+        output.style = visual;
+      }
+    }
+    if (!style.visible) output.hidden = true;
+    if (style.styleNames) output.styleNames = style.styleNames;
+    if (style.transform) output.transform = style.transform;
+    const images = style.fills.filter((fill) => fill.startsWith("image:"));
+    if (images.length > 0) output.images = images;
+    const segments = segmentsOf(style);
+    if (segments.length > 1) output.segments = segments;
+  };
 
   const convert = (node: LayerTreeNode): CompactNode => {
     const output: CompactNode = { id: node.id, name: node.name, type: node.type };
@@ -67,29 +145,8 @@ export const compactTree = ({ tree, ...summary }: LayerTree): CompactTree => {
     if (node.hasSlice) output.hasSlice = true;
     if (node.component) output.component = node.component;
 
-    const style = node.style;
-    if (style) {
-      const { geometry, visual } = splitCss(style.css);
-      const key = JSON.stringify(visual);
-      if (Object.keys(visual).length > 0 && (uses.get(key) ?? 0) > 1) {
-        let ref = refs.get(key);
-        if (!ref) {
-          ref = `s${refs.size + 1}`;
-          refs.set(key, ref);
-          sharedStyles[ref] = visual;
-        }
-        output.css = geometry;
-        output.styleRef = ref;
-      } else {
-        output.css = style.css;
-      }
-      if (!style.visible) output.hidden = true;
-      if (style.styleNames) output.styleNames = style.styleNames;
-      if (style.transform) output.transform = style.transform;
-      const images = style.fills.filter((fill) => fill.startsWith("image:"));
-      if (images.length > 0) output.images = images;
-      const segments = style.typography?.segments ?? [];
-      if (segments.length > 1) output.segments = segments;
+    if (node.style) {
+      applyStyle(output, node, node.style);
     } else {
       output.relativeX = node.relativeX;
       output.relativeY = node.relativeY;
@@ -103,5 +160,6 @@ export const compactTree = ({ tree, ...summary }: LayerTree): CompactTree => {
   };
 
   const compacted = tree.map(convert);
-  return { ...summary, sharedStyles, tree: compacted };
+  const units = tree[0]?.style?.units.relation;
+  return { ...summary, ...(units ? { units } : {}), sharedStyles, tree: compacted };
 };

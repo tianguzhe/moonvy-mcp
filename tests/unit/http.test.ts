@@ -128,6 +128,22 @@ describe("requestBytes retries", () => {
     expect(calls).toBe(3);
   });
 
+  it("replaces a stalled download once", async () => {
+    let calls = 0;
+    const fetch = (async (_url: string, init: RequestInit) => {
+      calls += 1;
+      if (calls > 1) return new Response("ok");
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      });
+    }) as unknown as typeof globalThis.fetch;
+    const init = { timeoutMs: 60_000, stallMs: 10_000, label: "Download" };
+    const pending = requestBytes("https://a.moonvy.com/x", init, fetch);
+    await vi.runAllTimersAsync();
+    expect((await pending).bytes).toEqual(new TextEncoder().encode("ok"));
+    expect(calls).toBe(2);
+  });
+
   it("does not retry permanent failures", async () => {
     const { result, calls } = await request([401, 200]);
     expect(result).toMatchObject({ status: 401 });

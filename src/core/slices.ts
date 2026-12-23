@@ -4,9 +4,15 @@ import { join } from "node:path";
 
 import sharp, { type OutputInfo } from "sharp";
 
-import { DOWNLOAD_TIMEOUT_MS, MAX_ASSET_BYTES } from "../constants";
+import {
+  DOWNLOAD_STALL_MS,
+  DOWNLOAD_TIMEOUT_MS,
+  MAX_ASSET_BYTES,
+  RESERVED_FILENAME_RE,
+} from "../constants";
 import { isMoonvyError, MoonvyError } from "../errors";
 import type { DesignData, GenomeNode, SliceFormat, SliceScale } from "../types/moonvy";
+import type { Platform } from "../types/style";
 import { toSafeStem } from "../utils/filename";
 import { ensureDirectory, resolveOutputDir, writeFileExclusive } from "../utils/fs";
 import { toFiniteNumber } from "../utils/number";
@@ -47,6 +53,11 @@ export interface ExportSlicesOptions {
   rename?: Record<string, string>;
   /** 按画板分到 `<frameName>_<frameId>` 子目录。 */
   groupByFrame?: boolean;
+  /**
+   * 决定默认倍率与目录结构，默认 `web`。
+   * `android` 写入 `drawable-<density>/` 并使用合法的资源名；`ios` 使用 `@2x`、`@3x` 后缀。
+   */
+  platform?: Platform;
 }
 
 export type ExportStatus = "saved" | "skipped" | "failed";
@@ -97,6 +108,8 @@ interface ExportJob {
   scale: number | null;
   /** 文件名后缀，如 `@2x.webp`。 */
   suffix: string;
+  /** 子目录，如 `drawable-xhdpi`。 */
+  directory?: string;
 }
 
 type JxlEncode = typeof import("@jsquash/jxl/encode.js").default;
@@ -176,6 +189,62 @@ export const selectSource = (
   return best ?? sources.find((source) => source.variant === "svg") ?? null;
 };
 
+const DEFAULT_SCALES: Record<Platform, readonly SliceScale[]> = {
+  web: [1],
+  android: [2, 3, 4],
+  ios: [2, 3],
+};
+
+const ANDROID_DENSITIES: Record<SliceScale, string> = {
+  1: "mdpi",
+  1.5: "hdpi",
+  2: "xhdpi",
+  3: "xxhdpi",
+  4: "xxxhdpi",
+};
+const ANDROID_FORMATS = new Set<SliceFormat>(["png", "jpeg", "webp", "svg"]);
+
+/** 转为合法的 Android 资源名：小写字母、数字、下划线，且以字母开头。 */
+export const toAndroidResourceName = (value: string): string => {
+  const name = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return /^[a-z]/.test(name) && !RESERVED_FILENAME_RE.test(name)
+    ? name
+    : `img_${name}`.replace(/_$/, "");
+};
+
+/** Android 按密度分目录、文件名不带倍率；SVG 不是 Android 资源，留在根目录待转换。 */
+const planAndroidJobs = (
+  formats: readonly SliceFormat[],
+  scales: readonly SliceScale[],
+): ExportJob[] => {
+  const unsupported = formats.filter((format) => !ANDROID_FORMATS.has(format));
+  if (unsupported.length > 0) {
+    throw new MoonvyError(
+      "VALIDATION",
+      `Android resources do not support: ${unsupported.join(", ")}. Use png, jpeg, webp or svg.`,
+    );
+  }
+  const raster = [...new Set(formats)].filter((format) => format !== "svg");
+  // 同一密度目录下，资源名相同而扩展名不同会导致资源重复，编译失败。
+  if (raster.length > 1) {
+    throw new MoonvyError("VALIDATION", "Export one raster format at a time for Android.");
+  }
+  return [
+    ...raster.flatMap((format) =>
+      [...new Set(scales)].map((scale) => ({
+        format,
+        scale,
+        suffix: `.${format}`,
+        directory: `drawable-${ANDROID_DENSITIES[scale]}`,
+      })),
+    ),
+    ...(formats.includes("svg") ? [{ format: "svg" as const, scale: null, suffix: ".svg" }] : []),
+  ];
+};
+
 /** 把格式与倍率展开为导出任务，SVG 只导出一次。 */
 export const planExportJobs = (
   formats: readonly SliceFormat[],
@@ -217,7 +286,12 @@ const fetchSource = async (
 ): Promise<SourceImage> => {
   const response = await requestBytes(
     assetUrl(design.node, design.genome, source.hash),
-    { timeoutMs: DOWNLOAD_TIMEOUT_MS, maxBytes: MAX_ASSET_BYTES, label: "Slice download" },
+    {
+      timeoutMs: DOWNLOAD_TIMEOUT_MS,
+      stallMs: DOWNLOAD_STALL_MS,
+      maxBytes: MAX_ASSET_BYTES,
+      label: "Slice download",
+    },
     fetchImpl,
   );
   try {
@@ -340,7 +414,8 @@ export const exportSlices = async (
 ): Promise<ExportSlicesResult> => {
   const outputDir = resolveOutputDir(options.outputDir);
   const formats = options.formats ?? ["png"];
-  const scales = options.scales ?? [1];
+  const platform = options.platform ?? "web";
+  const scales = options.scales ?? DEFAULT_SCALES[platform];
 
   const all = listSlices(deps.reader, options.frameId);
   const wanted = options.nodeIds ? new Set(options.nodeIds) : null;
@@ -349,12 +424,14 @@ export const exportSlices = async (
     throw new MoonvyError("VALIDATION", "Unknown slice nodeId in selected scope.");
   }
 
-  const jobs = planExportJobs(formats, scales);
+  const jobs =
+    platform === "android" ? planAndroidJobs(formats, scales) : planExportJobs(formats, scales);
+  const subdirectories = new Set(jobs.flatMap((job) => job.directory ?? []));
   const suffixes = jobs.map((job) => job.suffix);
   const files: ExportFileResult[] = [];
   // 根目录只解析一次真实路径，画板目录在其下创建。
   const root = await prepareDirectory(outputDir, false);
-  const directories = new Map<string, Set<string>>([[root.path, root.used]]);
+  const directories = new Map<string, Set<string>>();
   const groupByFrame = options.groupByFrame === true;
   // 同一次批量导出内复用相同哈希的源文件，避免重复下载相同资源。
   const sourceCache = new Map<string, Promise<SourceImage>>();
@@ -365,12 +442,21 @@ export const exportSlices = async (
       : root.path;
     let used = directories.get(folder);
     if (!used) {
-      used = (await prepareDirectory(folder, true)).used;
+      used = folder === root.path ? root.used : (await prepareDirectory(folder, true)).used;
+      // 各密度目录必须使用同一个名字，因此合并已占用的文件名。
+      for (const name of subdirectories) {
+        for (const file of (await prepareDirectory(join(folder, name), true)).used) used.add(file);
+      }
       directories.set(folder, used);
     }
 
     const rename = options.rename?.[slice.nodeId];
-    const stem = reserveStem(rename ?? slice.name, suffixes, used);
+    const name = rename ?? slice.name;
+    const stem = reserveStem(
+      platform === "android" ? toAndroidResourceName(name) : name,
+      suffixes,
+      used,
+    );
 
     for (const job of jobs) {
       const scale = job.scale ?? 1;
@@ -397,7 +483,7 @@ export const exportSlices = async (
           sourceCache.set(source.hash, pending);
         }
         const rendered = await render(await pending, source, job.format, scale);
-        const path = join(folder, entry.filename);
+        const path = join(folder, job.directory ?? "", entry.filename);
         await writeFileExclusive(path, rendered.data);
         files.push({
           ...entry,

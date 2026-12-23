@@ -302,6 +302,33 @@ describe("MCP server", () => {
     await client.close();
   });
 
+  it("switches every design tool to native output", async () => {
+    const genome = { ...sketchGenome, meta: { designRatio: 2 } };
+    const client = await connect((request) =>
+      request.url === GENOME_URL ? jsonResponse(genome) : undefined,
+    );
+    const call = async (name: string, args: object = {}) =>
+      payload<Record<string, unknown>>(
+        await client.callTool({
+          name,
+          arguments: { url: FILE_URL, platform: "android", ...args },
+        }),
+      );
+    const spec = await call("moonvy_get_ui_spec");
+    expect(spec).toMatchObject({ units: "1px = 0.5dp", tokens: { units: { cssUnit: "dp" } } });
+    expect(JSON.stringify(spec)).not.toMatch(/"css":\{"(width|left)/);
+    expect(await call("moonvy_get_node_style", { nodeId: SKETCH_IDS.button })).toMatchObject({
+      units: "1px = 0.5dp",
+      frame: { width: 212, height: 44 },
+      style: { backgroundBlur: 16 },
+    });
+    // 不同平台的结果各自缓存，互不影响。
+    expect(await call("moonvy_get_tree", { platform: "web" })).toMatchObject({
+      units: "1px = 1rpx",
+    });
+    await client.close();
+  });
+
   it("stops downloading folder designs once the layer budget is spent", async () => {
     let loads = 0;
     const client = await connect((request) => {

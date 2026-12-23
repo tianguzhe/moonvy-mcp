@@ -25,6 +25,8 @@ export const API_TIMEOUT_MS = 30_000;
 export const MAX_API_RESPONSE_BYTES = 50 * 1024 * 1024;
 /** 遇到临时性状态码时的重试间隔，长度即重试次数。 */
 export const RETRY_DELAYS_MS = [500, 1_500] as const;
+/** 下载过程中超过该时长没有任何数据即视为卡死，会重试一次。 */
+export const DOWNLOAD_STALL_MS = 10_000;
 /** 截图最长边的默认值与上限（像素）。 */
 export const SCREENSHOT_DIMENSION = { default: 1_024, max: 2_048 } as const;
 /** 下载超时。 */
@@ -36,7 +38,9 @@ export const DEFAULT_RPX_BASE_WIDTH = 750;
 /** 切图导出支持的格式。 */
 export const SLICE_FORMATS = ["png", "jpeg", "webp", "avif", "jxl", "svg", "pdf"] as const;
 /** 切图导出支持的倍率。 */
-export const SLICE_SCALES = [1, 2, 3] as const;
+export const SLICE_SCALES = [1, 1.5, 2, 3, 4] as const;
+/** 目标平台。 */
+export const PLATFORMS = ["web", "android", "ios"] as const;
 /** 可下载的资源类型。 */
 export const ASSET_TYPES = ["slice", "snapshot", "image", "file"] as const;
 

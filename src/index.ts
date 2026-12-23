@@ -23,6 +23,8 @@ Configuration (environment variables only; set MOONVY_ENV_FILE to explicitly loa
   MOONVY_CSS_UNIT              "auto" (default), "px" or "rpx"
   MOONVY_RPX_BASE_WIDTH        rpx width a mobile artboard is mapped onto (default 750)
   MOONVY_RPX_SCALE             fixed px -> rpx factor (default: derived from the artboard)
+  MOONVY_PLATFORM              "web" (default), "android" or "ios"
+  MOONVY_DESIGN_RATIO          design scale such as 2 (default: read from the design)
   MOONVY_CACHE_TTL_MS          Genome cache lifetime in ms (default 300000)
   MOONVY_MAX_GENOME_BYTES      Maximum genome download size in bytes
   MOONVY_DEBUG                 Set to 1 to write debug logs to stderr

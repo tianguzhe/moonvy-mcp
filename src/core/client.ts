@@ -4,6 +4,7 @@ import type { MoonvyConfig } from "../config";
 import {
   API_TIMEOUT_MS,
   DEFAULT_MAX_DESIGN_CACHE_ENTRIES,
+  DOWNLOAD_STALL_MS,
   DOWNLOAD_TIMEOUT_MS,
   LISTING_LIMITS,
   MAX_API_RESPONSE_BYTES,
@@ -233,6 +234,7 @@ export const createMoonvyClient = ({
       genomeUrl,
       {
         timeoutMs: DOWNLOAD_TIMEOUT_MS,
+        stallMs: DOWNLOAD_STALL_MS,
         maxBytes: config.maxGenomeBytes,
         label: "Genome download",
       },

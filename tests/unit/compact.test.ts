@@ -68,7 +68,7 @@ describe("compactTree", () => {
       id: "1:2",
       name: "1:2",
       type: "rect",
-      css: { width: "10px", height: "10px", left: "0px", top: "0px", position: "absolute" },
+      css: { width: "10px", height: "10px", left: "0px", top: "0px" },
       styleRef: "s1",
     });
     expect(second).toMatchObject({ styleRef: "s1", css: { left: "20px" } });

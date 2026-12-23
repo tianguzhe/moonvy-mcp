@@ -13,6 +13,7 @@ import {
   frameIdSchema,
   listingLimitSchema,
   maxApiPagesSchema,
+  platformSchema,
   scopeNodeIdSchema,
 } from "./schemas";
 import type { ToolModule } from "./types";
@@ -20,9 +21,7 @@ import type { ToolModule } from "./types";
 const workspaceDirSchema = z
   .string()
   .min(1)
-  .describe(
-    "Absolute path of the frontend project root; index lives in <workspaceDir>/.moonvy-mcp/.",
-  );
+  .describe("Absolute path of the app project root; index lives in <workspaceDir>/.moonvy-mcp/.");
 
 /** 项目索引工具：sync / search / get_tree_by_name。 */
 export const registerCatalogTools: ToolModule = (server, context) => {
@@ -86,37 +85,50 @@ export const registerCatalogTools: ToolModule = (server, context) => {
         nodeId: scopeNodeIdSchema,
         withStyle: z.boolean().default(true),
         detail: detailSchema,
+        platform: platformSchema,
         maxDepth: z.number().int().min(0).max(TRAVERSAL_LIMITS.hardMaxDepth).default(8),
         maxNodes: z.number().int().min(1).max(TRAVERSAL_LIMITS.hardMaxNodes).default(2_000),
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ name, workspaceDir, frameId, nodeId, withStyle, detail, maxDepth, maxNodes }) => {
-      const matches = await searchCatalog(workspaceDir, name, 20);
-      const top = matches[0];
-      if (!top) return { status: "not_found", name, candidates: [] };
-      const tied = matches.filter((match) => match.score === top.score);
-      if (tied.length > 1) {
+    tool(
+      async ({
+        name,
+        workspaceDir,
+        frameId,
+        nodeId,
+        withStyle,
+        detail,
+        platform,
+        maxDepth,
+        maxNodes,
+      }) => {
+        const matches = await searchCatalog(workspaceDir, name, 20);
+        const top = matches[0];
+        if (!top) return { status: "not_found", name, candidates: [] };
+        const tied = matches.filter((match) => match.score === top.score);
+        if (tied.length > 1) {
+          return {
+            status: "ambiguous",
+            name,
+            candidates: tied.map((match) => ({
+              id: match.id,
+              name: match.name,
+              url: match.url,
+              score: match.score,
+            })),
+          };
+        }
+        if (!top.url) throw new MoonvyError("NOT_FOUND", `Catalog entry ${top.name} has no URL.`);
+        const { reader } = await loadDesign(context, top.url, platform);
+        const tree = reader.buildTree({ frameId, nodeId, withStyle, maxDepth, maxNodes });
         return {
-          status: "ambiguous",
-          name,
-          candidates: tied.map((match) => ({
-            id: match.id,
-            name: match.name,
-            url: match.url,
-            score: match.score,
-          })),
+          status: "ok",
+          design: { id: top.id, name: top.name, url: top.url },
+          ...(detail === "full" ? tree : compactTree(tree)),
         };
-      }
-      if (!top.url) throw new MoonvyError("NOT_FOUND", `Catalog entry ${top.name} has no URL.`);
-      const { reader } = await loadDesign(context, top.url);
-      const tree = reader.buildTree({ frameId, nodeId, withStyle, maxDepth, maxNodes });
-      return {
-        status: "ok",
-        design: { id: top.id, name: top.name, url: top.url },
-        ...(detail === "full" ? tree : compactTree(tree)),
-      };
-    }),
+      },
+    ),
   );
 
   server.registerTool(

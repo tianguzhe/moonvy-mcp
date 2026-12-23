@@ -4,12 +4,14 @@ import type { MoonvyClient } from "../core/client";
 import type { GenomeReader } from "../core/genome/reader";
 import type { Fetch } from "../core/http";
 import type { Genome } from "../types/moonvy";
+import type { Platform } from "../types/style";
 
 /** 工具处理器共用的依赖。 */
 export interface ToolContext {
   client: MoonvyClient;
-  /** 按单位配置创建 genome 读取器。 */
-  createReader: (genome: Genome) => GenomeReader;
+  /** 创建 genome 读取器；未指定平台时使用服务配置。 */
+  createReader: (genome: Genome, platform?: Platform) => GenomeReader;
+  defaultPlatform: Platform;
   /** 可注入的 `fetch`，用于下载资源。 */
   fetchImpl?: Fetch;
 }

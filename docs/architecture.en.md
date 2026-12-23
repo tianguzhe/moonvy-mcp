@@ -41,6 +41,7 @@ English | [简体中文](./architecture.md)
 │     layout.ts         Rectangles and parent-relative offsets │
 │     units.ts          px / rpx conversion                    │
 │     compact.ts       compact tree, shared styles            │
+│     native.ts        dp / pt styles for Android and iOS     │
 │   slices.ts         Slice export (sharp, pdf-lib, @jsquash/jxl) │
 │   assets.ts         Single asset download                    │
 │   screenshot.ts     snapshot download and resizing          │

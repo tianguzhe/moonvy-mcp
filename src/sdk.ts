@@ -47,6 +47,7 @@ export type {
   LineHeightDetail,
   NamedStyle,
   NodeStyle,
+  Platform,
   ScopeOptions,
   TraversalOptions,
   TreeOptions,

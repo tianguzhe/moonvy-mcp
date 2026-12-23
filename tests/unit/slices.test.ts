@@ -13,6 +13,7 @@ import {
   planExportJobs,
   reserveStem,
   selectSource,
+  toAndroidResourceName,
   type SliceSource,
 } from "../../src/core/slices";
 import type { DesignData } from "../../src/types/moonvy";
@@ -103,6 +104,46 @@ describe("exportSlices", () => {
 
   afterAll(async () => {
     await rm(outputDir, { recursive: true, force: true });
+  });
+
+  it("writes Android density folders with one valid name per slice", async () => {
+    const androidDir = join(outputDir, "res");
+    const run = () =>
+      exportSlices(design, { outputDir: androidDir, platform: "android" }, { reader: reader() });
+    const first = await run();
+    expect((await readdir(androidDir)).sort()).toEqual([
+      "drawable-xhdpi",
+      "drawable-xxhdpi",
+      "drawable-xxxhdpi",
+    ]);
+    expect(await readdir(join(androidDir, "drawable-xhdpi"))).toEqual(["frame.png"]);
+    expect(first.files.filter((f) => f.nodeId === "n").map((f) => f.filename)).toEqual([
+      "frame.png",
+      "frame.png",
+      "frame.png",
+    ]);
+    // 再次导出时各密度目录使用同一个新名字，不覆盖旧文件。
+    const second = await run();
+    const saved = second.files.filter((f) => f.status === "saved").map((f) => f.filename);
+    expect(new Set(saved).size).toBe(1);
+    expect(saved).not.toContain("frame.png");
+
+    for (const formats of [["png", "webp"], ["pdf"]] as const) {
+      await expect(
+        exportSlices(
+          design,
+          { outputDir: androidDir, platform: "android", formats },
+          { reader: reader() },
+        ),
+      ).rejects.toMatchObject({ code: "VALIDATION" });
+    }
+  });
+
+  it("turns layer names into valid Android resource names", () => {
+    expect(toAndroidResourceName("icon/Tab Bar@2x")).toBe("icon_tab_bar_2x");
+    expect(toAndroidResourceName("24-视频标签")).toBe("img_24");
+    expect(toAndroidResourceName("矩形")).toBe("img");
+    expect(toAndroidResourceName("con")).toBe("img_con");
   });
 
   it("lists marked slices with their source variants", () => {

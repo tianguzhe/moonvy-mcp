@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   ASSET_TYPES,
   LISTING_LIMITS,
+  PLATFORMS,
   SLICE_FORMATS,
   SLICE_SCALES,
   TRAVERSAL_LIMITS,
@@ -33,11 +34,18 @@ export const scopeNodeIdSchema = z
     "Optional layer ID; restricts the scope to that layer's subtree and takes precedence over frameId.",
   );
 
+export const platformSchema = z
+  .enum(PLATFORMS)
+  .optional()
+  .describe(
+    "Target platform. web: CSS in px/rpx. android / ios: structured styles in dp / pt, no CSS. Defaults to the server's MOONVY_PLATFORM (web unless configured).",
+  );
+
 export const detailSchema = z
   .enum(["compact", "full"])
   .default("compact")
   .describe(
-    "compact (default): CSS per node, repeated CSS hoisted into sharedStyles and referenced by styleRef. full: every raw style field, roughly 5-10x larger.",
+    "compact (default): one style per node, repeated styles hoisted into sharedStyles and referenced by styleRef. full: every raw style field, roughly 5-10x larger.",
   );
 
 export const maxNodesSchema = z

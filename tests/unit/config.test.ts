@@ -21,7 +21,20 @@ describe("loadConfig", () => {
       cssUnit: "auto",
       rpxBaseWidth: DEFAULT_RPX_BASE_WIDTH,
       rpxScale: null,
+      platform: "web",
+      designRatio: null,
       debug: false,
+    });
+  });
+
+  it("reads the target platform and ignores invalid values", () => {
+    expect(loadConfig({ MOONVY_PLATFORM: " Android ", MOONVY_DESIGN_RATIO: "3" })).toMatchObject({
+      platform: "android",
+      designRatio: 3,
+    });
+    expect(loadConfig({ MOONVY_PLATFORM: "symbian", MOONVY_DESIGN_RATIO: "-1" })).toMatchObject({
+      platform: "web",
+      designRatio: null,
     });
   });
 

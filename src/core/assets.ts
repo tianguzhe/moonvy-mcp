@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { extname, join } from "node:path";
 
-import { DOWNLOAD_TIMEOUT_MS, MAX_ASSET_BYTES } from "../constants";
+import { DOWNLOAD_STALL_MS, DOWNLOAD_TIMEOUT_MS, MAX_ASSET_BYTES } from "../constants";
 import { isMoonvyError, MoonvyError } from "../errors";
 import type { AssetType, DesignData, GenomeNode } from "../types/moonvy";
 import { sanitizeFilename } from "../utils/filename";
@@ -9,6 +9,7 @@ import { resolveOutputDir, writeFileExclusive } from "../utils/fs";
 import { asRecord, getString, isRecord, records, stringify } from "../utils/record";
 import { fillToCss } from "./genome/fill";
 import type { GenomeReader } from "./genome/reader";
+import { isUnslicedBitmap } from "./genome/style";
 import { assertAllowedDownloadUrl, requestBytes, type BytesResponse, type Fetch } from "./http";
 
 /** 月维文件存储地址，数据中缺少 URL 时使用。 */
@@ -143,7 +144,8 @@ const resolveLayerAsset = (
   if (!hash) {
     if (
       type === "image" &&
-      records(layer.fills).some((fill) => fillToCss(fill) === "image:unknown")
+      (isUnslicedBitmap(layer) ||
+        records(layer.fills).some((fill) => fillToCss(fill) === "image:unknown"))
     ) {
       throw new MoonvyError(
         "NOT_FOUND",
@@ -215,7 +217,12 @@ export const fetchAsset = (url: string, fetchImpl?: Fetch): Promise<BytesRespons
   assertAllowedDownloadUrl(url);
   return requestBytes(
     url,
-    { timeoutMs: DOWNLOAD_TIMEOUT_MS, maxBytes: MAX_ASSET_BYTES, label: "Asset download" },
+    {
+      timeoutMs: DOWNLOAD_TIMEOUT_MS,
+      stallMs: DOWNLOAD_STALL_MS,
+      maxBytes: MAX_ASSET_BYTES,
+      label: "Asset download",
+    },
     fetchImpl,
   );
 };

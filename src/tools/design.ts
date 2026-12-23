@@ -3,6 +3,7 @@ import { z } from "zod";
 import { TRAVERSAL_LIMITS } from "../constants";
 import { compactTree } from "../core/genome/compact";
 import { MoonvyError } from "../errors";
+import type { Platform } from "../types/style";
 import { loadDesign } from "./load";
 import { tool } from "./response";
 import {
@@ -11,6 +12,7 @@ import {
   frameIdSchema,
   includeHiddenSchema,
   maxNodesSchema,
+  platformSchema,
   scopeNodeIdSchema,
 } from "./schemas";
 import type { ToolModule } from "./types";
@@ -28,20 +30,42 @@ const maxDepthSchema = z
   .default(TRAVERSAL_LIMITS.defaultMaxDepth)
   .describe(`Maximum nesting depth to return (default ${TRAVERSAL_LIMITS.defaultMaxDepth}).`);
 
-/** 随 UI 规格返回的使用说明。 */
-const IMPLEMENTATION_NOTES = [
+/** 仅适用于 CSS 输出的说明。 */
+const WEB_NOTES = [
+  "In compact output every node except the artboard is position: absolute inside its parent (left/top are parent-relative); prefer flex or grid when children clearly form a row or column.",
   "In compact output a node's final CSS is sharedStyles[styleRef] merged with its own css.",
-  "Map tokens.namedStyles and styleNames to the project's existing theme variables when they match.",
-  "childCount marks a subtree cut by maxDepth: request it with nodeId instead of raising the limits for the whole design.",
-  "Prefer the returned exact CSS values over visual guessing.",
   "Layout numbers use source px; `units` describes the CSS length conversion. Mobile artboards default to rpx, e.g. a 375px artboard maps onto 750rpx (1px = 2rpx).",
   "Percentage line heights and gradient positions are ratios and are not multiplied by the px/rpx scale.",
+] as const;
+
+/** 仅适用于 Android / iOS 输出的说明。 */
+const NATIVE_NOTES = [
+  "frame, style and sharedStyles are already in dp (Android) or pt (iOS); use sp for Android font sizes. frame is relative to the parent layer. A node's final style is sharedStyles[styleRef] or its own style.",
+  "Prefer Row/Column, HStack/VStack or constraints when children clearly form a row or column; do not hard-code every frame.",
+  "Token lists such as fontSizes, radii and spacing are source px: multiply by units.scale.",
+  "Colors are #rrggbb or rgba(r, g, b, alpha 0-1). Android ARGB literals put alpha first. fills are ordered bottom to top.",
+  "Gradient from/to are unit points of the layer (0,0 top left to 1,1 bottom right), matching SwiftUI startPoint/endPoint; multiply by the size for Compose offsets.",
+  "letterSpacing is an absolute length: divide by fontSize for Android em values. iOS custom fonts need postScriptName.",
+  "singleLine text must not wrap: maxLines = 1 or lineLimit(1).",
+  "Call moonvy_export_slices with the same platform to get drawable-<density> folders or @2x/@3x files.",
+] as const;
+
+/** 随 UI 规格返回的使用说明。 */
+const COMMON_NOTES = [
+  "Map tokens.namedStyles and styleNames to the project's existing theme variables when they match.",
+  "childCount marks a subtree cut by maxDepth: request it with nodeId instead of raising the limits for the whole design.",
+  "Prefer the returned exact values over visual guessing.",
   "relativeX/relativeY are relative to the parent layer; `coordinateSpace` tells whether they were already local.",
   "Spacing tokens are inferred from parent padding and positive gaps between siblings.",
-  "Nodes with hasSlice are exported artwork: use moonvy_export_slices instead of rebuilding their children. Use moonvy_download_asset for snapshots and image fills.",
+  "Nodes with hasSlice have exportable artwork: use moonvy_export_slices for icons and illustrations, but build plain shapes in code when the style already describes them (solid or gradient fill, radius, no images). Use moonvy_download_asset for snapshots and image fills.",
   "image:unknown is a picture that was not marked as a slice in Moonvy, so no source file exists; pictures with hasSlice are unaffected. Use a placeholder, check moonvy_get_screenshot, and call moonvy_record_missing_images with the project root as workspaceDir so the gaps are tracked.",
-  "transform (rotate, flipH, flipV) is the raw design value and is not included in css.",
+  "transform (rotate, flipH, flipV) is the raw design value and is not applied to the style.",
 ] as const;
+
+const notesFor = (platform: Platform): string[] => [
+  ...(platform === "web" ? WEB_NOTES : NATIVE_NOTES),
+  ...COMMON_NOTES,
+];
 
 /** 设计稿读取工具。 */
 export const registerDesignTools: ToolModule = (server, context) => {
@@ -86,14 +110,21 @@ export const registerDesignTools: ToolModule = (server, context) => {
     {
       title: "Get exact Moonvy node style",
       description:
-        "Return one layer's size, parent-relative position, fills, typography, borders, radius, effects and directly usable CSS declarations.",
-      inputSchema: { url: designUrlSchema, nodeId: nodeIdSchema },
+        "Return one layer's size, parent-relative position, fills, typography, borders, radius and effects, with CSS declarations for web or dp/pt values for android and ios.",
+      inputSchema: { url: designUrlSchema, nodeId: nodeIdSchema, platform: platformSchema },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ url, nodeId }) => {
-      const { reader } = await loadDesign(context, url);
+    tool(async ({ url, nodeId, platform }) => {
+      const { reader } = await loadDesign(context, url, platform);
       const found = reader.findNode(nodeId);
       if (!found) throw new MoonvyError("NOT_FOUND", `Node ${nodeId} was not found in the design.`);
+      if ((platform ?? context.defaultPlatform) !== "web") {
+        // 复用精简结构，保证与图层树返回的字段一致。
+        const { tree, units } = compactTree(
+          reader.buildTree({ nodeId, maxDepth: 0, includeHidden: true }),
+        );
+        return { units, ...tree[0] };
+      }
       return {
         id: String(found.node.id ?? found.node.nodeId ?? ""),
         name: String(found.node.name ?? ""),
@@ -109,31 +140,44 @@ export const registerDesignTools: ToolModule = (server, context) => {
     {
       title: "Get Moonvy layer tree",
       description:
-        "Return the nested layer tree. Compact by default: exact CSS per node, with repeated CSS in sharedStyles (merge sharedStyles[styleRef] with css). Pass nodeId to read one subtree. Limit depth and node count to keep the model context compact.",
+        "Return the nested layer tree. Compact by default: exact parent-relative geometry and style per node, with repeated styles in sharedStyles (merge sharedStyles[styleRef]). Set platform for Android or iOS. Pass nodeId to read one subtree. Limit depth and node count to keep the model context compact.",
       inputSchema: {
         url: designUrlSchema,
         frameId: frameIdSchema,
         nodeId: scopeNodeIdSchema,
         withStyle: z.boolean().default(true).describe("Include the style of every node."),
         detail: detailSchema,
+        platform: platformSchema,
         maxDepth: maxDepthSchema,
         maxNodes: maxNodesSchema,
         includeHidden: includeHiddenSchema,
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ url, frameId, nodeId, withStyle, detail, maxDepth, maxNodes, includeHidden }) => {
-      const { reader } = await loadDesign(context, url);
-      const tree = reader.buildTree({
+    tool(
+      async ({
+        url,
         frameId,
         nodeId,
         withStyle,
+        detail,
+        platform,
         maxDepth,
         maxNodes,
         includeHidden,
-      });
-      return detail === "full" ? tree : compactTree(tree);
-    }),
+      }) => {
+        const { reader } = await loadDesign(context, url, platform);
+        const tree = reader.buildTree({
+          frameId,
+          nodeId,
+          withStyle,
+          maxDepth,
+          maxNodes,
+          includeHidden,
+        });
+        return detail === "full" ? tree : compactTree(tree);
+      },
+    ),
   );
 
   server.registerTool(
@@ -142,11 +186,16 @@ export const registerDesignTools: ToolModule = (server, context) => {
       title: "Extract Moonvy design tokens",
       description:
         "Extract named styles and reusable colors, gradients, fonts, text metrics, radii, inferred spacing and shadows. Covers the whole design unless frameId or nodeId is given.",
-      inputSchema: { url: designUrlSchema, frameId: frameIdSchema, nodeId: scopeNodeIdSchema },
+      inputSchema: {
+        url: designUrlSchema,
+        frameId: frameIdSchema,
+        nodeId: scopeNodeIdSchema,
+        platform: platformSchema,
+      },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ url, frameId, nodeId }) =>
-      (await loadDesign(context, url)).reader.extractTokens({ frameId, nodeId }),
+    tool(async ({ url, frameId, nodeId, platform }) =>
+      (await loadDesign(context, url, platform)).reader.extractTokens({ frameId, nodeId }),
     ),
   );
 
@@ -155,7 +204,7 @@ export const registerDesignTools: ToolModule = (server, context) => {
     {
       title: "Get frontend-ready Moonvy UI spec",
       description:
-        "Recommended for frontend development: return design metadata, design tokens and a styled layer tree in one response. Use nodeId, frameId, maxDepth and maxNodes to control the response size.",
+        "Recommended for UI implementation on web, Android and iOS: return design metadata, design tokens and a styled layer tree in one response. Use nodeId, frameId, maxDepth and maxNodes to control the response size.",
       inputSchema: {
         url: designUrlSchema,
         frameId: frameIdSchema,
@@ -175,12 +224,13 @@ export const registerDesignTools: ToolModule = (server, context) => {
           .default(1_000)
           .describe("Maximum number of layers (default 1000)."),
         detail: detailSchema,
+        platform: platformSchema,
         includeHidden: includeHiddenSchema,
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ url, frameId, nodeId, maxDepth, maxNodes, detail, includeHidden }) => {
-      const { design, reader } = await loadDesign(context, url);
+    tool(async ({ url, frameId, nodeId, maxDepth, maxNodes, detail, platform, includeHidden }) => {
+      const { design, reader } = await loadDesign(context, url, platform);
       const tree = reader.buildTree({
         frameId,
         nodeId,
@@ -194,7 +244,7 @@ export const registerDesignTools: ToolModule = (server, context) => {
         design: reader.extractDesignMeta(design.node),
         tokens: reader.extractTokens({ frameId, nodeId }),
         ...(detail === "full" ? tree : compactTree(tree)),
-        implementationNotes: IMPLEMENTATION_NOTES,
+        implementationNotes: notesFor(platform ?? context.defaultPlatform),
       };
     }),
   );

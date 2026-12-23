@@ -9,7 +9,7 @@ import type {
 import { roundTo } from "../../utils/number";
 import { asArray, asRecord, getString, isRecord, records, stringify } from "../../utils/record";
 import { colorToCss, fillToCss, normalizeFillDetail } from "./fill";
-import { relativeMetrics } from "./layout";
+import { getRect, relativeMetrics } from "./layout";
 import { cssLength, cssNumber } from "./units";
 
 /** 读取关联样式的名称；字段缺失时省略。 */
@@ -117,6 +117,27 @@ const readSegmentText = (segment: GenomeNode, fullText: string | null): string |
   return typeof start === "number" && typeof end === "number" ? fullText.slice(start, end) : null;
 };
 
+/**
+ * Sketch 中未标切图的位图图层：没有 `subType`，填充为空数组，也没有描边和效果。
+ * 只看 `subType` 不够，布尔运算得到的形状同样没有该字段，但会带填充或描边。
+ */
+export const isUnslicedBitmap = (node: GenomeNode): boolean =>
+  node.type === "layer" &&
+  node.subType === undefined &&
+  Object.keys(asRecord(node.slices)).length === 0 &&
+  Array.isArray(node.fills) &&
+  node.fills.length === 0 &&
+  asArray(node.strokes).length === 0 &&
+  asArray(node.effects).length === 0;
+
+/** 行高 1.5 倍以内视为单行；含换行符或行高未知时不判断。 */
+const isSingleLine = (node: GenomeNode, text: string | null, heights: (number | null)[]) => {
+  const known = heights.filter((height): height is number => height !== null && height > 0);
+  if (!text || /[\r\n\u2028]/.test(text) || known.length === 0) return false;
+  const { height } = getRect(node);
+  return height > 0 && height < Math.max(...known) * 1.5;
+};
+
 /** 从首个文本段提取排版信息。 */
 const extractTypography = (node: GenomeNode, genome: Genome): TypographyStyle | null => {
   const textbox = asRecord(node.textbox);
@@ -147,8 +168,15 @@ const extractTypography = (node: GenomeNode, genome: Genome): TypographyStyle | 
       fontFamily: getString(asRecord(seg.fontName).family) ?? getString(seg.fontFamily),
       fontSize: roundTo(seg.fontSize),
       fontWeight: readFontWeight(seg),
-      color: segFillArr.length > 0 ? fillToCss(segFillArr[0]) : null,
+      color: segFillArr.length > 0 ? fillToCss(segFillArr.at(-1)) : null,
     };
+  });
+  // 填充从底到顶排列，最后一个可见。
+  const topFill = fills.at(-1);
+  const gradient = topFill ? normalizeFillDetail(topFill).gradient : undefined;
+  const pixelHeights = [source, ...records(textbox.segments)].map((item) => {
+    const { value, unit } = normalizeLineHeight(item.lineHeight);
+    return unit === "px" || unit === null ? value : null;
   });
   return {
     segments,
@@ -162,7 +190,10 @@ const extractTypography = (node: GenomeNode, genome: Genome): TypographyStyle | 
     letterSpacing: roundTo(asRecord(source.letterSpacing).value ?? source.letterSpacing),
     textAlign: getString(source.textAlign) ?? getString(textbox.align),
     textDecoration: getString(source.textDecoration),
-    color: fills.length > 0 ? fillToCss(fills[0]) : null,
+    postScriptName: getString(fontName.postscriptName),
+    singleLine: isSingleLine(node, text, pixelHeights),
+    color: topFill ? fillToCss(topFill) : null,
+    ...(gradient ? { gradient } : {}),
   };
 };
 
@@ -199,8 +230,12 @@ const extractBorders = (node: GenomeNode, units: DesignUnits): BorderStyle[] =>
 /** 月维写作 `filterBackdropBlur`，其余写法用于兼容。 */
 const isBackgroundBlur = (type: string): boolean => /back(ground|drop)[\s_-]?blur$/i.test(type);
 
-/** 图层模糊，如 `filterBlur`。 */
-const isLayerBlur = (type: string): boolean => /blur$/i.test(type) && !isBackgroundBlur(type);
+const effectKind = (type: string): EffectStyle["kind"] => {
+  if (isBackgroundBlur(type)) return "background-blur";
+  // 图层模糊，如 `filterBlur`。
+  if (/blur$/i.test(type)) return "layer-blur";
+  return type.toLowerCase().includes("shadow") ? "shadow" : "other";
+};
 
 /** 提取可见的效果。 */
 const extractEffects = (node: GenomeNode, units: DesignUnits): EffectStyle[] =>
@@ -216,21 +251,22 @@ const extractEffects = (node: GenomeNode, units: DesignUnits): EffectStyle[] =>
     const color = colorToCss(effect.color, effect.opacity ?? 1);
     const lengths = Object.values(values).map((value) => cssLength(value, units) ?? "0");
     const type = stringify(effect.type, "shadow");
+    const kind = effectKind(type);
+    const inset = effect.inset === true || type.toLowerCase().includes("inner");
     return [
       {
         type,
+        kind,
+        inset,
         color,
         ...values,
         unit: "px",
         cssUnit: units.cssUnit,
         cssScale: units.scale,
-        css: /blur$/i.test(type)
-          ? `blur(${cssLength(values.blur, units) ?? "0"})`
-          : [
-              ...(effect.inset === true || type.toLowerCase().includes("inner") ? ["inset"] : []),
-              ...lengths,
-              color ?? "rgba(0, 0, 0, 0.2)",
-            ].join(" "),
+        css:
+          kind === "background-blur" || kind === "layer-blur"
+            ? `blur(${cssLength(values.blur, units) ?? "0"})`
+            : [...(inset ? ["inset"] : []), ...lengths, color ?? "rgba(0, 0, 0, 0.2)"].join(" "),
       },
     ];
   });
@@ -257,10 +293,15 @@ export const extractNodeStyle = (
   node: GenomeNode,
   parent: GenomeNode | null,
   units: DesignUnits,
+  { markBitmaps = false }: { markBitmaps?: boolean } = {},
 ): NodeStyle => {
-  const fills = resolveLinkedFills(genome, node).filter(
+  const visibleFills = resolveLinkedFills(genome, node).filter(
     (fill) => !isRecord(fill) || fill.visible !== false,
   );
+  const fills =
+    markBitmaps && visibleFills.length === 0 && isUnslicedBitmap(node)
+      ? [{ type: "image" }]
+      : visibleFills;
   const fillValues = fills.map(fillToCss).filter((value): value is string => value !== null);
   const fillDetails = fills.map(normalizeFillDetail).filter((fill) => fill.css !== null);
   const typography = extractTypography(node, genome);
@@ -311,8 +352,6 @@ export const extractNodeStyle = (
   return style;
 };
 
-const isShadow = (effect: EffectStyle): boolean => effect.type.toLowerCase().includes("shadow");
-
 /** 把样式转为 CSS 声明。 */
 export const styleToCss = (style: NodeStyle): Record<string, string> => {
   const { layout, units } = style;
@@ -341,15 +380,17 @@ export const styleToCss = (style: NodeStyle): Record<string, string> => {
     if (border.position === "inside") css.boxSizing = "border-box";
   }
 
-  const shadows = style.effects.filter(isShadow).map((effect) => effect.css);
+  const shadows = style.effects
+    .filter((effect) => effect.kind === "shadow")
+    .map((effect) => effect.css);
   if (shadows.length > 0) css.boxShadow = shadows.join(", ");
 
   const backdropBlurs = style.effects
-    .filter((effect) => isBackgroundBlur(effect.type))
+    .filter((effect) => effect.kind === "background-blur")
     .map((effect) => effect.css);
   if (backdropBlurs.length > 0) css.backdropFilter = backdropBlurs.join(" ");
   const layerBlurs = style.effects
-    .filter((effect) => isLayerBlur(effect.type))
+    .filter((effect) => effect.kind === "layer-blur")
     .map((effect) => effect.css);
   if (layerBlurs.length > 0) css.filter = layerBlurs.join(" ");
 
@@ -369,6 +410,7 @@ export const styleToCss = (style: NodeStyle): Record<string, string> => {
     if (text.fontWeight !== null) css.fontWeight = String(text.fontWeight);
     css.lineHeight = lineHeightToCss(text, units);
     css.letterSpacing = cssLength(text.letterSpacing, units) ?? undefined;
+    if (text.singleLine) css.whiteSpace = "nowrap";
     if (text.textAlign) css.textAlign = text.textAlign;
     if (text.textDecoration && text.textDecoration !== "none") {
       css.textDecoration = text.textDecoration;

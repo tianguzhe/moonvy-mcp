@@ -40,6 +40,7 @@
 │     layout.ts         矩形与父子相对坐标                      │
 │     units.ts          px / rpx 单位换算                      │
 │     compact.ts       精简图层树、提取重复样式               │
+│     native.ts        原生平台（dp / pt）样式                │
 │   slices.ts         切图导出（sharp、pdf-lib、@jsquash/jxl）  │
 │   assets.ts         单个资源下载                              │
 │   screenshot.ts     截图下载与缩放                          │

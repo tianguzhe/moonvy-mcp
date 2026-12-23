@@ -10,6 +10,8 @@ export interface RequestInitEx {
   headers?: Record<string, string>;
   body?: string;
   timeoutMs: number;
+  /** 超过该时长没有收到数据即中止并重试一次；仅用于下载。 */
+  stallMs?: number;
   /** 响应体字节上限。 */
   maxBytes?: number;
   /** 用于错误消息的请求名称。 */
@@ -53,6 +55,11 @@ export const assertAllowedDownloadUrl = (value: string): URL => {
 const isTimeoutError = (error: unknown): boolean =>
   error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
 
+/** 连接未断开但长时间没有数据。 */
+class StallError extends Error {
+  override readonly name = "StallError";
+}
+
 /** 把网络异常转为 `HTTP_ERROR`。 */
 const toRequestError = (
   error: unknown,
@@ -72,6 +79,7 @@ const readBody = async (
   response: Response,
   maxBytes: number | undefined,
   label: string,
+  onData: () => void = () => undefined,
 ): Promise<Uint8Array> => {
   if (!response.body) {
     const buf = new Uint8Array(await response.arrayBuffer());
@@ -85,6 +93,7 @@ const readBody = async (
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
+    onData();
     total += value.byteLength;
     if (maxBytes !== undefined && total > maxBytes) {
       await reader.cancel();
@@ -120,10 +129,14 @@ export const requestBytes = async (
       return await requestOnce(url, init, fetchImpl);
     } catch (error) {
       const delay = RETRY_DELAYS_MS[attempt];
+      // 卡死通常是单条连接的问题，换一条即可；只重试一次，避免总耗时超过客户端超时。
+      const stalled =
+        attempt === 0 && error instanceof MoonvyError && error.cause instanceof StallError;
       const retryable =
-        error instanceof MoonvyError &&
-        error.status !== undefined &&
-        RETRYABLE_STATUSES.has(error.status);
+        stalled ||
+        (error instanceof MoonvyError &&
+          error.status !== undefined &&
+          RETRYABLE_STATUSES.has(error.status));
       if (!retryable || delay === undefined) throw error;
       await new Promise((resolve) => setTimeout(resolve, delay));
     }
@@ -135,6 +148,29 @@ const requestOnce = async (
   init: RequestInitEx,
   fetchImpl: Fetch,
 ): Promise<BytesResponse> => {
+  const { stallMs } = init;
+  if (stallMs === undefined) return send(url, init, fetchImpl);
+
+  const controller = new AbortController();
+  const abort = (): void => controller.abort(new StallError(`no data for ${stallMs} ms`));
+  let timer = setTimeout(abort, stallMs);
+  const onData = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(abort, stallMs);
+  };
+  try {
+    return await send(url, init, fetchImpl, { signal: controller.signal, onData });
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const send = async (
+  url: string,
+  init: RequestInitEx,
+  fetchImpl: Fetch,
+  stall?: { signal: AbortSignal; onData: () => void },
+): Promise<BytesResponse> => {
   let response: Response;
   try {
     // 逐跳校验重定向目标，防 SSRF 跳转到内网。
@@ -145,7 +181,10 @@ const requestOnce = async (
         headers: init.headers,
         body: init.body,
         redirect: "manual",
-        signal: AbortSignal.timeout(init.timeoutMs),
+        signal: AbortSignal.any([
+          AbortSignal.timeout(init.timeoutMs),
+          ...(stall ? [stall.signal] : []),
+        ]),
       });
       if (response.status < 300 || response.status >= 400) break;
       const location = response.headers.get("location");
@@ -181,7 +220,7 @@ const requestOnce = async (
 
   let bytes: Uint8Array;
   try {
-    bytes = await readBody(response, init.maxBytes, init.label);
+    bytes = await readBody(response, init.maxBytes, init.label, stall?.onData);
   } catch (error) {
     // 超时信号同样覆盖响应体读取；超限错误保持原样。
     throw error instanceof MoonvyError ? error : toRequestError(error, init);
