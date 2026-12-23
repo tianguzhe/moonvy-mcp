@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { TRAVERSAL_LIMITS } from "../constants";
 import { compactTree } from "../core/genome/compact";
+import { findMissingImages } from "../core/missingImages";
 import { MoonvyError } from "../errors";
 import type { Platform } from "../types/style";
 import { loadDesign } from "./load";
@@ -60,10 +61,10 @@ const COMMON_NOTES = [
   "relativeX/relativeY are relative to the parent layer; `coordinateSpace` tells whether they were already local.",
   "Spacing tokens are inferred from parent padding and positive gaps between siblings.",
   "Nodes with hasSlice have exportable artwork: use moonvy_export_slices for icons and illustrations, but build plain shapes in code when the style already describes them (solid or gradient fill, radius, no images). Use moonvy_download_asset for snapshots and image fills.",
-  "image:unknown is a picture that was not marked as a slice in Moonvy, so no source file exists; pictures with hasSlice are unaffected. Use a placeholder, check moonvy_get_screenshot, and call moonvy_record_missing_images with the project root as workspaceDir so the gaps are tracked.",
+  "missingImages lists pictures (image:unknown) and icons that have no source file because they were not marked as slices. Never make a lookalike: no CSS drawing, hand-written SVG, emoji, icon library, generated image, screenshot crop or similar project icon. Leave an empty box of the same size, call moonvy_record_missing_images with the project root as workspaceDir, and list the gaps in your reply so the UI designer can supply them. Icon detection relies on layer names: if the screenshot shows artwork that is neither hasSlice nor listed, pass its layer ID in nodeIds.",
   "transform (rotate, flipH, flipV) is the raw design value and is not applied to the style. rotate is clockwise degrees around the top left corner of the layer, not its center.",
   "Text underlines may be wrong: designs from Sketch report strikethrough (such as an old price) as underline. Check moonvy_get_screenshot before drawing one.",
-  "Paths have no geometry: layers without hasSlice named like Path, Shape, Combined Shape, Oval, 路径, 形状 or 椭圆形 only carry a bounding box with fill or border. Never draw them as rectangles; reuse a project icon, or ask for the icon to be marked as a slice. An oval is border-radius 50%.",
+  "Paths have no geometry: layers without hasSlice named like Path, Shape, Combined Shape, Oval, 路径, 形状 or 椭圆形 only carry a bounding box with fill or border. Never draw them as rectangles; treat them as missing images. A plain oval is border-radius 50%.",
 ] as const;
 
 const notesFor = (platform: Platform): string[] => [
@@ -245,10 +246,14 @@ export const registerDesignTools: ToolModule = (server, context) => {
         includeHidden,
         collapseSlices: detail === "compact",
       });
+      const missingImages = findMissingImages(reader, { frameId, nodeId }).images.map(
+        ({ nodeId: id, name, kind }) => ({ nodeId: id, name, kind }),
+      );
       return {
         source: design.ids,
         design: reader.extractDesignMeta(design.node),
         tokens: reader.extractTokens({ frameId, nodeId }),
+        ...(missingImages.length > 0 ? { missingImages } : {}),
         ...(detail === "full" ? tree : compactTree(tree)),
         implementationNotes: notesFor(platform ?? context.defaultPlatform),
       };

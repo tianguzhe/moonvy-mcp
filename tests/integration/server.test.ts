@@ -554,6 +554,11 @@ describe("asset tools over MCP", () => {
       count: 1,
       images: [{ nodeId: SKETCH_IDS.cover }],
     });
+    // 不需要额外调用，读取规格时就能看到缺图。
+    const spec = payload(
+      await client.callTool({ name: "moonvy_get_ui_spec", arguments: { url: FILE_URL } }),
+    );
+    expect(spec).toMatchObject({ missingImages: [{ nodeId: SKETCH_IDS.cover, kind: "image" }] });
     await client.close();
   });
 

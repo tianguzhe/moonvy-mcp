@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **返回结构变更**：`moonvy_get_tree` / `moonvy_get_ui_spec` / `moonvy_get_tree_by_name` 默认返回精简树，重复样式提取到 `sharedStyles`；传 `detail: "full"` 恢复原结构
+- 缺图不再建议使用占位图或相似图标：`moonvy_get_ui_spec` 新增 `missingImages`，`moonvy_record_missing_images` 同时记录未标切图的图标，并支持用 `nodeIds` 补充遗漏
 - `moonvy_get_screenshot` 查看没有快照的图层时，从祖先快照中裁剪出该图层（`cropped`），不再返回整页；超出画板或无法定位时 `exact` 为 `false`
 - 旋转换算为 CSS `transform` 与 `transformOrigin: 0 0`，修复角标等旋转图层错位；不再输出无效的零圆角
 - 使用说明补充：Sketch 稿的删除线会被记为下划线、未标切图的路径没有形状数据

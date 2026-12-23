@@ -145,13 +145,22 @@ export const registerCatalogTools: ToolModule = (server, context) => {
     {
       title: "Record Moonvy images without a source file",
       description:
-        "Find pictures (image:unknown) that were not marked as slices in a design and record them in <workspaceDir>/.moonvy-mcp/missing-images.json so they can be followed up. Re-running replaces this design's entry and removes it once every picture is available.",
-      inputSchema: { url: designUrlSchema, workspaceDir: workspaceDirSchema },
+        "Record every picture (image:unknown) and vector icon that was not marked as a slice in <workspaceDir>/.moonvy-mcp/missing-images.json, so the UI designer can supply them. Icons are detected by layer name; pass nodeIds for any the detection missed. Never substitute a lookalike. Re-running replaces this design's entry and removes it once every picture is available.",
+      inputSchema: {
+        url: designUrlSchema,
+        workspaceDir: workspaceDirSchema,
+        nodeIds: z
+          .array(z.string().min(1))
+          .optional()
+          .describe(
+            "Extra layer IDs whose artwork is missing but was not detected automatically. Kept on re-runs until the layer becomes a slice.",
+          ),
+      },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
-    tool(async ({ url, workspaceDir }) => {
+    tool(async ({ url, workspaceDir, nodeIds }) => {
       const { design, reader } = await loadDesign(context, url);
-      return recordMissingImages(workspaceDir, design, reader);
+      return recordMissingImages(workspaceDir, design, reader, nodeIds);
     }),
   );
 };

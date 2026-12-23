@@ -51,26 +51,26 @@ tool_timeout_sec = 180
 
 ## 工具（18 个）
 
-| 工具                           | 用途                                                                             |
-| ------------------------------ | -------------------------------------------------------------------------------- |
-| `moonvy_parse_url`             | 校验链接、拆 project/dir/file ID（无需 token）                                   |
-| `moonvy_list_pages`            | BFS 列项目目录与设计文件                                                         |
-| `moonvy_get_design`            | 标题、画板 ID/尺寸、预览、版本                                                   |
-| `moonvy_list_layers`           | 扁平图层索引（找 nodeId）                                                        |
-| `moonvy_get_node_style`        | 单节点精确样式 + 可直接用的 CSS（多段文本全量）                                  |
-| `moonvy_get_tree`              | 嵌套图层树，默认精简；`nodeId` 取子树，`detail: "full"` 取完整样式               |
-| `moonvy_extract_tokens`        | 样式名/颜色/渐变/字体/字号/行高/圆角/间距/阴影 + 频次，可按范围                  |
-| `moonvy_get_ui_spec`           | 前端首选：meta + tokens + 样式树 + 实现说明一次返回，默认精简                    |
-| `moonvy_get_folder_layers`     | 一次读取整个项目或文件夹下的所有设计图层，受并发和总量限制                       |
-| `moonvy_list_slices`           | 列已标记切图及 variant                                                           |
-| `moonvy_export_slices`         | 批量导出 png/jpeg/webp/avif/jxl/svg/pdf × 1/2/3x，不覆盖、逐项容错               |
-| `moonvy_download_asset`        | 下载切图/快照/图片填充/整文件，不覆盖、扩展名白名单                              |
-| `moonvy_get_screenshot`        | 返回图层快照或整稿预览图，供模型直接查看                                         |
-| `moonvy_sync_project`          | 同步项目索引到 `<workspace>/.moonvy-mcp/catalog.json`                            |
-| `moonvy_search_designs`        | 按名字/别名/标签搜索引（离线）                                                   |
-| `moonvy_get_tree_by_name`      | 按名字取样式树；重名返回 ambiguous 候选                                          |
-| `moonvy_record_missing_images` | 把未标切图、没有源文件的图片记录到 `<workspace>/.moonvy-mcp/missing-images.json` |
-| `moonvy_clear_cache`           | 清 genome 内存缓存                                                               |
+| 工具                           | 用途                                                                                   |
+| ------------------------------ | -------------------------------------------------------------------------------------- |
+| `moonvy_parse_url`             | 校验链接、拆 project/dir/file ID（无需 token）                                         |
+| `moonvy_list_pages`            | BFS 列项目目录与设计文件                                                               |
+| `moonvy_get_design`            | 标题、画板 ID/尺寸、预览、版本                                                         |
+| `moonvy_list_layers`           | 扁平图层索引（找 nodeId）                                                              |
+| `moonvy_get_node_style`        | 单节点精确样式 + 可直接用的 CSS（多段文本全量）                                        |
+| `moonvy_get_tree`              | 嵌套图层树，默认精简；`nodeId` 取子树，`detail: "full"` 取完整样式                     |
+| `moonvy_extract_tokens`        | 样式名/颜色/渐变/字体/字号/行高/圆角/间距/阴影 + 频次，可按范围                        |
+| `moonvy_get_ui_spec`           | 前端首选：meta + tokens + 样式树 + 实现说明一次返回，默认精简                          |
+| `moonvy_get_folder_layers`     | 一次读取整个项目或文件夹下的所有设计图层，受并发和总量限制                             |
+| `moonvy_list_slices`           | 列已标记切图及 variant                                                                 |
+| `moonvy_export_slices`         | 批量导出 png/jpeg/webp/avif/jxl/svg/pdf × 1/2/3x，不覆盖、逐项容错                     |
+| `moonvy_download_asset`        | 下载切图/快照/图片填充/整文件，不覆盖、扩展名白名单                                    |
+| `moonvy_get_screenshot`        | 返回图层快照或整稿预览图，供模型直接查看                                               |
+| `moonvy_sync_project`          | 同步项目索引到 `<workspace>/.moonvy-mcp/catalog.json`                                  |
+| `moonvy_search_designs`        | 按名字/别名/标签搜索引（离线）                                                         |
+| `moonvy_get_tree_by_name`      | 按名字取样式树；重名返回 ambiguous 候选                                                |
+| `moonvy_record_missing_images` | 把未标切图、没有源文件的图片和图标记录到 `<workspace>/.moonvy-mcp/missing-images.json` |
+| `moonvy_clear_cache`           | 清 genome 内存缓存                                                                     |
 
 ## 推荐工作流
 
@@ -79,7 +79,7 @@ tool_timeout_sec = 180
 3. 还原：`moonvy_get_ui_spec` 拿精确值，别靠看图猜；容器带 `layout` 时按行列、间距和内边距实现，不要照抄绝对坐标；真实颜色常在子节点 `bg`/`text`/`Path` 上。
    大稿先用 `moonvy_get_tree`（`withStyle: false`）看大纲，再传 `nodeId` 逐块读取；用 `moonvy_get_screenshot` 核对整体观感。
 4. 切图：`moonvy_list_slices` → `moonvy_export_slices`。倍率相对逻辑尺寸，2x 稿里 28px 的图标在 `scales: [1]` 下为 14px。
-5. 缺图跟进：遇到 `image:unknown` 时用 `moonvy_record_missing_images` 记录；设计师标为切图并重新上传后再次运行，该设计稿的记录会自动移除（缓存 5 分钟，可先 `moonvy_clear_cache`）。
+5. 缺图跟进：不自制近似图。`moonvy_get_ui_spec` 会在 `missingImages` 列出没有源文件的图片和图标，代码中只留同尺寸空位，用 `moonvy_record_missing_images` 记录后交给 UI 处理；图标按图层名识别，遗漏的用 `nodeIds` 补充；设计师标为切图并重新上传后再次运行，该设计稿的记录会自动移除（缓存 5 分钟，可先 `moonvy_clear_cache`）。
 6. 全量读取：`moonvy_get_folder_layers` 扫描整个文件夹；默认最多返回 2000 个图层，可用 `maxTotalNodes` 调整，并发最多 8。
 
 业务项目 `.gitignore` 建议：`.moonvy-mcp/cache/`；设计名敏感则整个 `.moonvy-mcp/` 不提交。catalog 只存白名单字段，不存 token/cookie/原始响应。

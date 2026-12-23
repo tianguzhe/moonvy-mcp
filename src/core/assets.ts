@@ -149,7 +149,7 @@ const resolveLayerAsset = (
     ) {
       throw new MoonvyError(
         "NOT_FOUND",
-        `The picture in node ${stringify(layer.id ?? layer.nodeId)} has no source file because the layer is not marked as a slice in Moonvy. Mark it as a slice and re-upload, or use a placeholder.`,
+        `The picture in node ${stringify(layer.id ?? layer.nodeId)} has no source file because the layer is not marked as a slice in Moonvy. Do not substitute a lookalike: record it with moonvy_record_missing_images so the UI designer can mark it as a slice and re-upload.`,
       );
     }
     throw new MoonvyError(
