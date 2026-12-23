@@ -39,7 +39,7 @@ const IMPLEMENTATION_NOTES = [
   "relativeX/relativeY are relative to the parent layer; `coordinateSpace` tells whether they were already local.",
   "Spacing tokens are inferred from parent padding and positive gaps between siblings.",
   "Nodes with hasSlice are exported artwork: use moonvy_export_slices instead of rebuilding their children. Use moonvy_download_asset for snapshots and image fills.",
-  "image:unknown is a picture that was not marked as a slice in Moonvy, so no source file exists; pictures with hasSlice are unaffected. Use a placeholder, check moonvy_get_screenshot, and tell the user which layers need to be marked as slices if they are static artwork.",
+  "image:unknown is a picture that was not marked as a slice in Moonvy, so no source file exists; pictures with hasSlice are unaffected. Use a placeholder, check moonvy_get_screenshot, and call moonvy_record_missing_images with the project root as workspaceDir so the gaps are tracked.",
   "transform (rotate, flipH, flipV) is the raw design value and is not included in css.",
 ] as const;
 

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { TRAVERSAL_LIMITS } from "../constants";
 import { searchCatalog, syncCatalog } from "../core/catalog";
 import { compactTree } from "../core/genome/compact";
+import { recordMissingImages } from "../core/missingImages";
 import { MoonvyError } from "../errors";
 import { loadDesign } from "./load";
 import { tool } from "./response";
@@ -115,6 +116,21 @@ export const registerCatalogTools: ToolModule = (server, context) => {
         design: { id: top.id, name: top.name, url: top.url },
         ...(detail === "full" ? tree : compactTree(tree)),
       };
+    }),
+  );
+
+  server.registerTool(
+    "moonvy_record_missing_images",
+    {
+      title: "Record Moonvy images without a source file",
+      description:
+        "Find pictures (image:unknown) that were not marked as slices in a design and record them in <workspaceDir>/.moonvy-mcp/missing-images.json so they can be followed up. Re-running replaces this design's entry and removes it once every picture is available.",
+      inputSchema: { url: designUrlSchema, workspaceDir: workspaceDirSchema },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    tool(async ({ url, workspaceDir }) => {
+      const { design, reader } = await loadDesign(context, url);
+      return recordMissingImages(workspaceDir, design, reader);
     }),
   );
 };

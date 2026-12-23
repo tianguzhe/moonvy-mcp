@@ -81,11 +81,12 @@ const TOOL_NAMES = [
   "moonvy_sync_project",
   "moonvy_search_designs",
   "moonvy_get_tree_by_name",
+  "moonvy_record_missing_images",
   "moonvy_clear_cache",
 ];
 
 describe("MCP server", () => {
-  it("announces itself and exposes all seventeen tools with annotations", async () => {
+  it("announces itself and exposes all eighteen tools with annotations", async () => {
     const client = await connect();
     expect(client.getServerVersion()).toEqual({ name: SERVER_NAME, version: SERVER_VERSION });
     expect(client.getInstructions()).toContain("moonvy_list_pages");
@@ -509,6 +510,22 @@ describe("asset tools over MCP", () => {
     expect(await shot(SKETCH_IDS.icon)).toMatchObject({
       exact: false,
       sourceNodeId: SKETCH_IDS.board,
+    });
+    await client.close();
+  });
+
+  it("records unsliced pictures in the workspace", async () => {
+    const client = await connect((request) =>
+      request.url === GENOME_URL ? jsonResponse(sketchGenome) : undefined,
+    );
+    const result = await client.callTool({
+      name: "moonvy_record_missing_images",
+      arguments: { url: FILE_URL, workspaceDir: dir },
+    });
+    expect(payload(result)).toMatchObject({
+      path: join(dir, ".moonvy-mcp", "missing-images.json"),
+      count: 1,
+      images: [{ nodeId: SKETCH_IDS.cover }],
     });
     await client.close();
   });

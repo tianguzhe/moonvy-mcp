@@ -30,7 +30,8 @@ export interface Catalog {
   designs: CatalogEntry[];
 }
 
-const catalogDir = (workspaceDir: string): string => {
+/** 业务项目中存放本服务数据的目录。 */
+export const workspaceDataDir = (workspaceDir: string): string => {
   if (!isAbsolute(workspaceDir)) {
     throw new MoonvyError("VALIDATION", "workspaceDir must be an absolute path.");
   }
@@ -39,7 +40,7 @@ const catalogDir = (workspaceDir: string): string => {
 
 export const readCatalog = async (workspaceDir: string): Promise<Catalog | null> => {
   try {
-    const raw = await readFile(join(catalogDir(workspaceDir), "catalog.json"), "utf8");
+    const raw = await readFile(join(workspaceDataDir(workspaceDir), "catalog.json"), "utf8");
     const parsed = JSON.parse(raw) as Catalog;
     return Array.isArray(parsed.designs) ? parsed : null;
   } catch (error) {
@@ -53,7 +54,7 @@ type AliasMap = Record<string, AliasTarget>;
 
 const readAliases = async (workspaceDir: string): Promise<AliasMap> => {
   try {
-    const raw = await readFile(join(catalogDir(workspaceDir), "aliases.json"), "utf8");
+    const raw = await readFile(join(workspaceDataDir(workspaceDir), "aliases.json"), "utf8");
     const parsed = JSON.parse(raw) as unknown;
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       const aliases: AliasMap = {};
@@ -78,7 +79,7 @@ export const syncCatalog = async (
   nodes: readonly ProjectNode[],
   types: readonly string[] = ["design"],
 ): Promise<{ catalogPath: string; count: number; syncedAt: string }> => {
-  const dir = catalogDir(workspaceDir);
+  const dir = workspaceDataDir(workspaceDir);
   const existing = await readCatalog(workspaceDir).catch(() => null);
   const previous = new Map<string, CatalogEntry>();
   for (const entry of existing?.designs ?? []) {

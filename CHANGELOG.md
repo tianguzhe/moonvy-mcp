@@ -4,7 +4,8 @@
 
 - **返回结构变更**：`moonvy_get_tree` / `moonvy_get_ui_spec` / `moonvy_get_tree_by_name` 默认返回精简树，重复样式提取到 `sharedStyles`；传 `detail: "full"` 恢复原结构
 - `moonvy_get_folder_layers` 的 `maxTotalNodes` 默认值从 100000 降至 2000，额度用完后不再下载剩余文件
-- 新增 `moonvy_get_screenshot`，直接返回图片（共 17 工具）
+- 新增 `moonvy_get_screenshot`，直接返回图片（共 18 工具）
+- 新增 `moonvy_record_missing_images`，把未标切图的图片记录到使用方项目的 `.moonvy-mcp/missing-images.json`
 - 图层树、图层列表、tokens 支持用 `nodeId` 限定到任意子树；`moonvy_get_ui_spec` 的 tokens 跟随范围
 - 保留设计样式名：节点 `styleNames` 与 tokens `namedStyles`
 - 429 / 502 / 503 / 504 最多重试 2 次；API 响应增加大小上限
