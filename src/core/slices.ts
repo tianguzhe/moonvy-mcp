@@ -356,6 +356,8 @@ export const exportSlices = async (
   const root = await prepareDirectory(outputDir, false);
   const directories = new Map<string, Set<string>>([[root.path, root.used]]);
   const groupByFrame = options.groupByFrame === true;
+  // 同一次批量导出内复用相同哈希的源文件，避免重复下载相同资源。
+  const sourceCache = new Map<string, Promise<SourceImage>>();
 
   for (const slice of slices) {
     const folder = groupByFrame
@@ -370,8 +372,6 @@ export const exportSlices = async (
     const rename = options.rename?.[slice.nodeId];
     const stem = reserveStem(rename ?? slice.name, suffixes, used);
 
-    // 同一源文件只下载一次。
-    const cache = new Map<string, Promise<SourceImage>>();
     for (const job of jobs) {
       const scale = job.scale ?? 1;
       const entry: ExportFileResult = {
@@ -391,10 +391,10 @@ export const exportSlices = async (
       }
 
       try {
-        let pending = cache.get(source.hash);
+        let pending = sourceCache.get(source.hash);
         if (!pending) {
           pending = fetchSource(design, source, deps.fetchImpl ?? globalThis.fetch);
-          cache.set(source.hash, pending);
+          sourceCache.set(source.hash, pending);
         }
         const rendered = await render(await pending, source, job.format, scale);
         const path = join(folder, entry.filename);
