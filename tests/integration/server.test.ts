@@ -73,6 +73,7 @@ const TOOL_NAMES = [
   "moonvy_get_tree",
   "moonvy_extract_tokens",
   "moonvy_get_ui_spec",
+  "moonvy_get_folder_layers",
   "moonvy_list_slices",
   "moonvy_export_slices",
   "moonvy_download_asset",
@@ -83,7 +84,7 @@ const TOOL_NAMES = [
 ];
 
 describe("MCP server", () => {
-  it("announces itself and exposes all fifteen tools with annotations", async () => {
+  it("announces itself and exposes all sixteen tools with annotations", async () => {
     const client = await connect();
     expect(client.getServerVersion()).toEqual({ name: SERVER_NAME, version: SERVER_VERSION });
     expect(client.getInstructions()).toContain("moonvy_list_pages");
@@ -192,6 +193,57 @@ describe("MCP server", () => {
     expect(spec.tokens.colors).toContain("#1677ff");
     expect(spec.tree).toHaveLength(1);
     expect(spec.implementationNotes.length).toBeGreaterThan(0);
+    await client.close();
+  });
+
+  it("reads every design in a folder with bounded output", async () => {
+    const folderUrl = "https://moonvy.com/project/p/d";
+    const client = await connect((request) => {
+      if (request.url === `${API}/anynode/list`) {
+        return jsonResponse({
+          list: [
+            { id: "f1", type: "design", name: "A", parentId: "d" },
+            { id: "f2", type: "design", name: "B", parentId: "d" },
+          ],
+          hasNext: false,
+        });
+      }
+      if (request.url === `${API}/anynode/get`) {
+        const id = (request.body as { id?: string }).id ?? "f";
+        return jsonResponse({
+          data: { node: { ...fileNode, id, name: id, files: { genome: { url: GENOME_URL } } } },
+        });
+      }
+      return undefined;
+    });
+
+    const result = payload<{
+      totalFiles: number;
+      succeeded: number;
+      failed: number;
+      totalNodes: number;
+      truncated: boolean;
+      files: { layers?: unknown[]; truncated?: boolean }[];
+    }>(
+      await client.callTool({
+        name: "moonvy_get_folder_layers",
+        arguments: {
+          url: folderUrl,
+          maxNodesPerFile: 2,
+          maxTotalNodes: 3,
+          concurrency: 2,
+        },
+      }),
+    );
+    expect(result).toMatchObject({
+      totalFiles: 2,
+      succeeded: 2,
+      failed: 0,
+      totalNodes: 3,
+      truncated: true,
+    });
+    expect(result.files.map((file) => file.layers?.length).sort()).toEqual([1, 2]);
+    expect(result.files.every((file) => file.truncated)).toBe(true);
     await client.close();
   });
 

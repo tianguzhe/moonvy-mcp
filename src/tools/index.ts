@@ -2,6 +2,7 @@ import { registerAssetTools } from "./assets";
 import { registerCacheTools } from "./cache";
 import { registerCatalogTools } from "./catalog";
 import { registerDesignTools } from "./design";
+import { registerFolderTools } from "./folder";
 import { registerProjectTools } from "./project";
 import type { ToolModule } from "./types";
 
@@ -9,6 +10,7 @@ import type { ToolModule } from "./types";
 export const toolModules: readonly ToolModule[] = [
   registerProjectTools,
   registerDesignTools,
+  registerFolderTools,
   registerAssetTools,
   registerCatalogTools,
   registerCacheTools,

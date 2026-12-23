@@ -49,25 +49,26 @@ tool_timeout_sec = 180
 
 本地构建：`bun install && bun run build && bun test`。
 
-## 工具（15 个）
+## 工具（16 个）
 
-| 工具                      | 用途                                                               |
-| ------------------------- | ------------------------------------------------------------------ |
-| `moonvy_parse_url`        | 校验链接、拆 project/dir/file ID（无需 token）                     |
-| `moonvy_list_pages`       | BFS 列项目目录与设计文件                                           |
-| `moonvy_get_design`       | 标题、画板 ID/尺寸、预览、版本                                     |
-| `moonvy_list_layers`      | 扁平图层索引（找 nodeId）                                          |
-| `moonvy_get_node_style`   | 单节点精确样式 + 可直接用的 CSS（多段文本全量）                    |
-| `moonvy_get_tree`         | 嵌套图层树（可带样式、限深限量）                                   |
-| `moonvy_extract_tokens`   | 颜色/渐变/字体/字号/行高/圆角/间距/阴影 + 频次                     |
-| `moonvy_get_ui_spec`      | 前端首选：meta + tokens + 样式树 + 实现说明一次返回                |
-| `moonvy_list_slices`      | 列已标记切图及 variant                                             |
-| `moonvy_export_slices`    | 批量导出 png/jpeg/webp/avif/jxl/svg/pdf × 1/2/3x，不覆盖、逐项容错 |
-| `moonvy_download_asset`   | 下载切图/快照/图片填充/整文件，不覆盖、扩展名白名单                |
-| `moonvy_sync_project`     | 同步项目索引到 `<workspace>/.moonvy-mcp/catalog.json`              |
-| `moonvy_search_designs`   | 按名字/别名/标签搜索引（离线）                                     |
-| `moonvy_get_tree_by_name` | 按名字取样式树；重名返回 ambiguous 候选                            |
-| `moonvy_clear_cache`      | 清 genome 内存缓存                                                 |
+| 工具                       | 用途                                                               |
+| -------------------------- | ------------------------------------------------------------------ |
+| `moonvy_parse_url`         | 校验链接、拆 project/dir/file ID（无需 token）                     |
+| `moonvy_list_pages`        | BFS 列项目目录与设计文件                                           |
+| `moonvy_get_design`        | 标题、画板 ID/尺寸、预览、版本                                     |
+| `moonvy_list_layers`       | 扁平图层索引（找 nodeId）                                          |
+| `moonvy_get_node_style`    | 单节点精确样式 + 可直接用的 CSS（多段文本全量）                    |
+| `moonvy_get_tree`          | 嵌套图层树（可带样式、限深限量）                                   |
+| `moonvy_extract_tokens`    | 颜色/渐变/字体/字号/行高/圆角/间距/阴影 + 频次                     |
+| `moonvy_get_ui_spec`       | 前端首选：meta + tokens + 样式树 + 实现说明一次返回                |
+| `moonvy_get_folder_layers` | 一次读取整个项目或文件夹下的所有设计图层，受并发和总量限制         |
+| `moonvy_list_slices`       | 列已标记切图及 variant                                             |
+| `moonvy_export_slices`     | 批量导出 png/jpeg/webp/avif/jxl/svg/pdf × 1/2/3x，不覆盖、逐项容错 |
+| `moonvy_download_asset`    | 下载切图/快照/图片填充/整文件，不覆盖、扩展名白名单                |
+| `moonvy_sync_project`      | 同步项目索引到 `<workspace>/.moonvy-mcp/catalog.json`              |
+| `moonvy_search_designs`    | 按名字/别名/标签搜索引（离线）                                     |
+| `moonvy_get_tree_by_name`  | 按名字取样式树；重名返回 ambiguous 候选                            |
+| `moonvy_clear_cache`       | 清 genome 内存缓存                                                 |
 
 ## 推荐工作流
 
@@ -75,24 +76,25 @@ tool_timeout_sec = 180
 2. 开发时：`moonvy_search_designs` / `moonvy_get_tree_by_name` 按名字、ID、URL、别名或标签取稿，不用贴 UUID 链接。
 3. 还原：`moonvy_get_ui_spec` 拿精确值，别靠看图猜；真实颜色常在子节点 `bg`/`text`/`Path` 上。
 4. 切图：`moonvy_list_slices` → `moonvy_export_slices`。
+5. 全量读取：`moonvy_get_folder_layers` 扫描整个文件夹；大目录优先调小 `maxTotalNodes`，并发最多 8。
 
 业务项目 `.gitignore` 建议：`.moonvy-mcp/cache/`；设计名敏感则整个 `.moonvy-mcp/` 不提交。catalog 只存白名单字段，不存 token/cookie/原始响应。
 
 ## 环境变量
 
-| 变量                                   | 必选 | 说明                                                                                                  |
-| -------------------------------------- | ---- | ----------------------------------------------------------------------------------------------------- |
-| `MOONVY_TOKEN`                         | 是   | 月维访问令牌（手动填）                                                                                |
-| `MOONVY_CLIENT_ID`                     | 否   | 网页端客户端标识。API 要求 `x-client-id` 时，从 `window.app?.api?.$options?.clientId` 复制            |
-| `MOONVY_ENV_FILE`                      | 否   | 显式指定要加载的 env 文件；默认不加载 cwd `.env`                                                      |
+| 变量                                   | 必选 | 说明                                                                                                              |
+| -------------------------------------- | ---- | ----------------------------------------------------------------------------------------------------------------- |
+| `MOONVY_TOKEN`                         | 是   | 月维访问令牌（手动填）                                                                                            |
+| `MOONVY_CLIENT_ID`                     | 否   | 网页端客户端标识。API 要求 `x-client-id` 时，从 `window.app?.api?.$options?.clientId` 复制                        |
+| `MOONVY_ENV_FILE`                      | 否   | 显式指定要加载的 env 文件；默认不加载 cwd `.env`                                                                  |
 | `MOONVY_API_BASE`                      | 否   | 默认 `https://api.moonvy.com`；也接受旧版 `global-api.moonvy.com`，自定义域名需同时设 `MOONVY_ALLOW_CUSTOM_API=1` |
-| `MOONVY_CSS_UNIT`                      | 否   | `auto`（默认）/ `px` / `rpx`；≤750px 画板自动 rpx                                                     |
-| `MOONVY_RPX_BASE_WIDTH`                | 否   | 默认 750                                                                                              |
-| `MOONVY_RPX_SCALE`                     | 否   | 固定 `1px = N rpx` 系数                                                                               |
-| `MOONVY_CACHE_TTL_MS`                  | 否   | genome 缓存，默认 300000                                                                              |
-| `MOONVY_MAX_GENOME_BYTES`              | 否   | 下载上限，默认 50MB                                                                                   |
-| `MOONVY_MAX_GENOME_UNCOMPRESSED_BYTES` | 否   | 解压后上限，默认 200MB                                                                                |
-| `MOONVY_DEBUG`                         | 否   | `1` 输出调试日志到 stderr                                                                             |
+| `MOONVY_CSS_UNIT`                      | 否   | `auto`（默认）/ `px` / `rpx`；≤750px 画板自动 rpx                                                                 |
+| `MOONVY_RPX_BASE_WIDTH`                | 否   | 默认 750                                                                                                          |
+| `MOONVY_RPX_SCALE`                     | 否   | 固定 `1px = N rpx` 系数                                                                                           |
+| `MOONVY_CACHE_TTL_MS`                  | 否   | genome 缓存，默认 300000                                                                                          |
+| `MOONVY_MAX_GENOME_BYTES`              | 否   | 下载上限，默认 50MB                                                                                               |
+| `MOONVY_MAX_GENOME_UNCOMPRESSED_BYTES` | 否   | 解压后上限，默认 200MB                                                                                            |
+| `MOONVY_DEBUG`                         | 否   | `1` 输出调试日志到 stderr                                                                                         |
 
 ## 安全边界
 

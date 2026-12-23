@@ -53,5 +53,13 @@ export const LISTING_LIMITS = {
   hardMaxApiPages: 200,
 } as const;
 
+/** 文件夹批量读取限制。 */
+export const FOLDER_READ_LIMITS = {
+  defaultConcurrency: 8,
+  hardConcurrency: 8,
+  defaultMaxTotalNodes: 100_000,
+  hardMaxTotalNodes: 200_000,
+} as const;
+
 /** Windows 保留文件名。 */
 export const RESERVED_FILENAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
