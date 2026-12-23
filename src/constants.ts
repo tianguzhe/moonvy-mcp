@@ -11,8 +11,8 @@ export const MOONVY_SITE_ORIGIN = "https://moonvy.com";
 
 /** genome 缓存有效期。 */
 export const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000;
-/** genome 缓存条数上限。 */
-export const DEFAULT_MAX_GENOME_CACHE_ENTRIES = 16;
+/** 设计数据缓存条数上限。 */
+export const DEFAULT_MAX_DESIGN_CACHE_ENTRIES = 16;
 /** genome 大小上限（字节）。 */
 export const DEFAULT_MAX_GENOME_BYTES = 50 * 1024 * 1024;
 /** genome 解压后大小上限（字节），防压缩炸弹。 */

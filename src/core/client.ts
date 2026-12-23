@@ -3,7 +3,7 @@ import { gunzipSync, inflateSync } from "node:zlib";
 import type { MoonvyConfig } from "../config";
 import {
   API_TIMEOUT_MS,
-  DEFAULT_MAX_GENOME_CACHE_ENTRIES,
+  DEFAULT_MAX_DESIGN_CACHE_ENTRIES,
   DOWNLOAD_TIMEOUT_MS,
   LISTING_LIMITS,
 } from "../constants";
@@ -188,14 +188,9 @@ export const createMoonvyClient = ({
   fetchImpl = globalThis.fetch,
   now = Date.now,
 }: MoonvyClientDependencies): MoonvyClient => {
-  const genomeCache: TtlCache<string, Genome> = createTtlCache<string, Genome>({
-    ttlMs: config.cacheTtlMs,
-    maxEntries: DEFAULT_MAX_GENOME_CACHE_ENTRIES,
-    now,
-  });
   const designCache: TtlCache<string, DesignData> = createTtlCache<string, DesignData>({
     ttlMs: config.cacheTtlMs,
-    maxEntries: DEFAULT_MAX_GENOME_CACHE_ENTRIES,
+    maxEntries: DEFAULT_MAX_DESIGN_CACHE_ENTRIES,
     now,
   });
   const designInflight = new Map<string, Promise<DesignData>>();
@@ -225,9 +220,6 @@ export const createMoonvyClient = ({
   };
 
   const fetchGenome = async (genomeUrl: string): Promise<Genome> => {
-    const cached = genomeCache.get(genomeUrl);
-    if (cached) return cached;
-
     assertAllowedDownloadUrl(genomeUrl);
     const response = await requestBytes(
       genomeUrl,
@@ -238,9 +230,7 @@ export const createMoonvyClient = ({
       },
       fetchImpl,
     );
-    const genome = parseGenome(response.bytes, config.maxGenomeUncompressedBytes);
-    genomeCache.set(genomeUrl, genome);
-    return genome;
+    return parseGenome(response.bytes, config.maxGenomeUncompressedBytes);
   };
 
   const listProjectNodes = async (
@@ -347,7 +337,6 @@ export const createMoonvyClient = ({
     listProjectNodes,
     getDesignData,
     clearCache: () => {
-      genomeCache.clear();
       designCache.clear();
       designInflight.clear();
     },
