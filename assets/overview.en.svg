@@ -1,0 +1,222 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="360" viewBox="0 0 900 360"
+     xml:lang="en" role="img" aria-labelledby="overview-title overview-desc">
+  <title id="overview-title">mcp-server-moonvy capabilities</title>
+  <desc id="overview-desc">Moonvy designs feed the MCP server. AI clients communicate with the server in both directions. The server can read designs, extract tokens, export slices, and download assets.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="8" refY="4"
+            markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0 0 8 4 0 8Z" fill="#716289"/>
+    </marker>
+    <filter id="shadow" x="-10%" y="-15%" width="120%" height="140%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#5b21b6" flood-opacity=".10"/>
+    </filter>
+    <radialGradient id="particle-glow">
+      <stop offset="40%" stop-color="#6d28d9"/>
+      <stop offset="60%" stop-color="#8b5cf6" stop-opacity=".78"/>
+      <stop offset="100%" stop-color="#a78bfa" stop-opacity="0"/>
+    </radialGradient>
+    <style>
+      text { font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; }
+      .node-title { fill: #1f1933; font-size: 16px; font-weight: 650; }
+      .node-detail { fill: #514866; font-size: 13px; }
+      .centered { text-anchor: middle; }
+      .card { fill: #f5f1ff; stroke: #c1acf0; stroke-width: 1.25; filter: url(#shadow); }
+      .server-card { fill: #e9dfff; stroke: #a78bfa; }
+      .server-title { font-size: 18px; }
+      .edge { fill: none; stroke: #716289; stroke-width: 1.65; marker-end: url(#arrow); }
+      .icon { fill: none; stroke: #6d28d9; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+      .particle { fill: url(#particle-glow); }
+      @media (prefers-reduced-motion: reduce) { .particles { display: none; } }
+    </style>
+  </defs>
+
+  <rect width="900" height="360" fill="#fff"/>
+
+  <g class="edge" aria-hidden="true">
+    <path id="design-to-server" d="M200 180H268"/>
+    <path id="server-to-client" d="M376 230V274"/>
+    <path id="client-to-server" d="M404 274V230"/>
+    <path id="server-to-read" d="M512 150C572 150 582 51 642 51"/>
+    <path id="server-to-tokens" d="M512 170C572 170 582 137 642 137"/>
+    <path id="server-to-export" d="M512 190C572 190 582 223 642 223"/>
+    <path id="server-to-download" d="M512 210C572 210 582 309 642 309"/>
+  </g>
+
+  <!-- Two particles per edge, offset by half a cycle. Both are transparent at the loop boundary. -->
+  <g class="particles" aria-hidden="true">
+    <circle class="particle" r="5.5" opacity="0">
+      <animateMotion begin="-0.000s" dur="1.20s" repeatCount="indefinite" calcMode="paced">
+        <mpath href="#design-to-server"/>
+      </animateMotion>
+      <animate attributeName="opacity" begin="-0.000s" dur="1.20s" repeatCount="indefinite"
+               values="0;1;1;0" keyTimes="0;.22;.78;1" calcMode="spline"
+               keySplines=".42 0 .58 1;0 0 1 1;.42 0 .58 1"/>
+    </circle>
+    <circle class="particle" r="5.5" opacity="0">
+      <animateMotion begin="-0.600s" dur="1.20s" repeatCount="indefinite" calcMode="paced">
+        <mpath href="#design-to-server"/>
+      </animateMotion>
+      <animate attributeName="opacity" begin="-0.600s" dur="1.20s" repeatCount="indefinite"
+               values="0;1;1;0" keyTimes="0;.22;.78;1" calcMode="spline"
+               keySplines=".42 0 .58 1;0 0 1 1;.42 0 .58 1"/>
+    </circle>
+    <circle class="particle" r="5.5" opacity="0">
+      <animateMotion begin="-0.120s" dur="0.85s" repeatCount="indefinite" calcMode="paced">
+        <mpath href="#server-to-client"/>
+      </animateMotion>
+      <animate attributeName="opacity" begin="-0.120s" dur="0.85s" repeatCount="indefinite"
+               values="0;1;1;0" keyTimes="0;.22;.78;1" calcMode="spline"
+               keySplines=".42 0 .58 1;0 0 1 1;.42 0 .58 1"/>
+    </circle>
+    <circle class="particle" r="5.5" opacity="0">
+      <animateMotion begin="-0.545s" dur="0.85s" repeatCount="indefinite" calcMode="paced">
+        <mpath href="#server-to-client"/>
+      </animateMotion>
+      <animate attributeName="opacity" begin="-0.545s" dur="0.85s" repeatCount="indefinite"
+               values="0;1;1;0" keyTimes="0;.22;.78;1" calcMode="spline"
+               keySplines=".42 0 .58 1;0 0 1 1;.42 0 .58 1"/>
+    </circle>
+    <circle class="particle" r="5.5" opacity="0">
+      <animateMotion begin="-0.350s" dur="0.85s" repeatCount="indefinite" calcMode="paced">
+        <mpath href="#client-to-server"/>
+      </animateMotion>
+      <animate attributeName="opacity" begin="-0.350s" dur="0.85s" repeatCount="indefinite"
+               values="0;1;1;0" keyTimes="0;.22;.78;1" calcMode="spline"
+               keySplines=".42 0 .58 1;0 0 1 1;.42 0 .58 1"/>
+    </circle>
+    <circle class="particle" r="5.5" opacity="0">
+      <animateMotion begin="-0.775s" dur="0.85s" repeatCount="indefinite" calcMode="paced">
+        <mpath href="#client-to-server"/>
+      </animateMotion>
+      <animate attributeName="opacity" begin="-0.775s" dur="0.85s" repeatCount="indefinite"
+               values="0;1;1;0" keyTimes="0;.22;.78;1" calcMode="spline"
+               keySplines=".42 0 .58 1;0 0 1 1;.42 0 .58 1"/>
+    </circle>
+    <circle class="particle" r="5.5" opacity="0">
+      <animateMotion begin="-0.080s" dur="2.85s" repeatCount="indefinite" calcMode="paced">
+        <mpath href="#server-to-read"/>
+      </animateMotion>
+      <animate attributeName="opacity" begin="-0.080s" dur="2.85s" repeatCount="indefinite"
+               values="0;1;1;0" keyTimes="0;.22;.78;1" calcMode="spline"
+               keySplines=".42 0 .58 1;0 0 1 1;.42 0 .58 1"/>
+    </circle>
+    <circle class="particle" r="5.5" opacity="0">
+      <animateMotion begin="-1.505s" dur="2.85s" repeatCount="indefinite" calcMode="paced">
+        <mpath href="#server-to-read"/>
+      </animateMotion>
+      <animate attributeName="opacity" begin="-1.505s" dur="2.85s" repeatCount="indefinite"
+               values="0;1;1;0" keyTimes="0;.22;.78;1" calcMode="spline"
+               keySplines=".42 0 .58 1;0 0 1 1;.42 0 .58 1"/>
+    </circle>
+    <circle class="particle" r="5.5" opacity="0">
+      <animateMotion begin="-0.220s" dur="2.30s" repeatCount="indefinite" calcMode="paced">
+        <mpath href="#server-to-tokens"/>
+      </animateMotion>
+      <animate attributeName="opacity" begin="-0.220s" dur="2.30s" repeatCount="indefinite"
+               values="0;1;1;0" keyTimes="0;.22;.78;1" calcMode="spline"
+               keySplines=".42 0 .58 1;0 0 1 1;.42 0 .58 1"/>
+    </circle>
+    <circle class="particle" r="5.5" opacity="0">
+      <animateMotion begin="-1.370s" dur="2.30s" repeatCount="indefinite" calcMode="paced">
+        <mpath href="#server-to-tokens"/>
+      </animateMotion>
+      <animate attributeName="opacity" begin="-1.370s" dur="2.30s" repeatCount="indefinite"
+               values="0;1;1;0" keyTimes="0;.22;.78;1" calcMode="spline"
+               keySplines=".42 0 .58 1;0 0 1 1;.42 0 .58 1"/>
+    </circle>
+    <circle class="particle" r="5.5" opacity="0">
+      <animateMotion begin="-0.440s" dur="2.30s" repeatCount="indefinite" calcMode="paced">
+        <mpath href="#server-to-export"/>
+      </animateMotion>
+      <animate attributeName="opacity" begin="-0.440s" dur="2.30s" repeatCount="indefinite"
+               values="0;1;1;0" keyTimes="0;.22;.78;1" calcMode="spline"
+               keySplines=".42 0 .58 1;0 0 1 1;.42 0 .58 1"/>
+    </circle>
+    <circle class="particle" r="5.5" opacity="0">
+      <animateMotion begin="-1.590s" dur="2.30s" repeatCount="indefinite" calcMode="paced">
+        <mpath href="#server-to-export"/>
+      </animateMotion>
+      <animate attributeName="opacity" begin="-1.590s" dur="2.30s" repeatCount="indefinite"
+               values="0;1;1;0" keyTimes="0;.22;.78;1" calcMode="spline"
+               keySplines=".42 0 .58 1;0 0 1 1;.42 0 .58 1"/>
+    </circle>
+    <circle class="particle" r="5.5" opacity="0">
+      <animateMotion begin="-0.670s" dur="2.85s" repeatCount="indefinite" calcMode="paced">
+        <mpath href="#server-to-download"/>
+      </animateMotion>
+      <animate attributeName="opacity" begin="-0.670s" dur="2.85s" repeatCount="indefinite"
+               values="0;1;1;0" keyTimes="0;.22;.78;1" calcMode="spline"
+               keySplines=".42 0 .58 1;0 0 1 1;.42 0 .58 1"/>
+    </circle>
+    <circle class="particle" r="5.5" opacity="0">
+      <animateMotion begin="-2.095s" dur="2.85s" repeatCount="indefinite" calcMode="paced">
+        <mpath href="#server-to-download"/>
+      </animateMotion>
+      <animate attributeName="opacity" begin="-2.095s" dur="2.85s" repeatCount="indefinite"
+               values="0;1;1;0" keyTimes="0;.22;.78;1" calcMode="spline"
+               keySplines=".42 0 .58 1;0 0 1 1;.42 0 .58 1"/>
+    </circle>
+  </g>
+
+  <g class="centered">
+    <g>
+      <rect class="card" x="24" y="145" width="176" height="70" rx="11"/>
+      <text class="node-title" x="112" y="177">Moonvy Designs</text>
+      <text class="node-detail" x="112" y="198">URL · access token</text>
+    </g>
+    <g>
+      <rect class="card server-card" x="268" y="130" width="244" height="100" rx="11"/>
+      <text class="node-title server-title" x="390" y="177">mcp-server-moonvy</text>
+      <text class="node-detail" x="390" y="198">MCP Server · 12 tools</text>
+    </g>
+    <g>
+      <rect class="card" x="214" y="274" width="352" height="70" rx="11"/>
+      <text class="node-title" x="390" y="306">AI Clients</text>
+      <text class="node-detail" x="390" y="327">Claude Desktop · VS Code · Cursor · Codex</text>
+    </g>
+  </g>
+
+  <g>
+    <g>
+      <rect class="card" x="642" y="16" width="234" height="70" rx="11"/>
+      <g class="icon" transform="translate(660 39)">
+        <path d="M12 3 3 8l9 5 9-5-9-5z"/>
+        <path d="M3 12l9 5 9-5"/>
+        <path d="M3 16l9 5 9-5"/>
+      </g>
+      <text class="node-title" x="696" y="47">Read Designs</text>
+      <text class="node-detail" x="696" y="68">Layers · styles · CSS</text>
+    </g>
+    <g>
+      <rect class="card" x="642" y="102" width="234" height="70" rx="11"/>
+      <g class="icon" transform="translate(660 125)">
+        <rect x="4" y="4" width="6" height="6" rx="1.5"/>
+        <rect x="14" y="4" width="6" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="6" height="6" rx="1.5"/>
+        <rect x="14" y="14" width="6" height="6" rx="1.5"/>
+      </g>
+      <text class="node-title" x="696" y="133">Extract Tokens</text>
+      <text class="node-detail" x="696" y="154">Colors · fonts · spacing</text>
+    </g>
+    <g>
+      <rect class="card" x="642" y="188" width="234" height="70" rx="11"/>
+      <g class="icon" transform="translate(660 211)">
+        <rect x="3" y="3" width="18" height="18" rx="3"/>
+        <circle cx="8.5" cy="8.5" r="1.5"/>
+        <path d="M21 15.5 16 10 5 21"/>
+      </g>
+      <text class="node-title" x="696" y="219">Export Slices</text>
+      <text class="node-detail" x="696" y="240">PNG · WebP · SVG · PDF</text>
+    </g>
+    <g>
+      <rect class="card" x="642" y="274" width="234" height="70" rx="11"/>
+      <g class="icon" transform="translate(660 297)">
+        <path d="M12 3v12"/>
+        <path d="M6 9l6 6 6-6"/>
+        <path d="M4 21h16"/>
+      </g>
+      <text class="node-title" x="696" y="305">Download Assets</text>
+      <text class="node-detail" x="696" y="326">Slices · snapshots · files</text>
+    </g>
+  </g>
+</svg>

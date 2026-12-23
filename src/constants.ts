@@ -1,0 +1,57 @@
+import pkg from "../package.json";
+
+/** MCP 握手时上报的服务信息。 */
+export const SERVER_NAME: string = pkg.name;
+export const SERVER_VERSION: string = pkg.version;
+
+/** 月维 API 地址，可用 `MOONVY_API_BASE` 覆盖。 */
+export const DEFAULT_API_BASE = "https://global-api.moonvy.com/v2";
+/** 月维站点地址。 */
+export const MOONVY_SITE_ORIGIN = "https://moonvy.com";
+
+/** genome 缓存有效期。 */
+export const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000;
+/** genome 缓存条数上限。 */
+export const DEFAULT_MAX_GENOME_CACHE_ENTRIES = 16;
+/** genome 大小上限（字节）。 */
+export const DEFAULT_MAX_GENOME_BYTES = 50 * 1024 * 1024;
+/** genome 解压后大小上限（字节），防压缩炸弹。 */
+export const DEFAULT_MAX_GENOME_UNCOMPRESSED_BYTES = 200 * 1024 * 1024;
+/** 单个资源大小上限（字节）。 */
+export const MAX_ASSET_BYTES = 100 * 1024 * 1024;
+/** API 请求超时。 */
+export const API_TIMEOUT_MS = 30_000;
+/** 下载超时。 */
+export const DOWNLOAD_TIMEOUT_MS = 60_000;
+
+/** 移动端画板默认映射的 rpx 宽度。 */
+export const DEFAULT_RPX_BASE_WIDTH = 750;
+
+/** 切图导出支持的格式。 */
+export const SLICE_FORMATS = ["png", "jpeg", "webp", "avif", "jxl", "svg", "pdf"] as const;
+/** 切图导出支持的倍率。 */
+export const SLICE_SCALES = [1, 2, 3] as const;
+/** 可下载的资源类型。 */
+export const ASSET_TYPES = ["slice", "snapshot", "image", "file"] as const;
+
+/** 图层遍历的数量限制。 */
+export const TRAVERSAL_LIMITS = {
+  /** 默认节点数。 */
+  defaultMaxNodes: 2_000,
+  /** 节点数上限。 */
+  hardMaxNodes: 20_000,
+  /** 默认遍历深度。 */
+  defaultMaxDepth: 8,
+  hardMaxDepth: 99,
+} as const;
+
+/** 目录列表的数量限制。 */
+export const LISTING_LIMITS = {
+  defaultLimit: 500,
+  hardMaxLimit: 2_000,
+  defaultMaxApiPages: 50,
+  hardMaxApiPages: 200,
+} as const;
+
+/** Windows 保留文件名。 */
+export const RESERVED_FILENAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;

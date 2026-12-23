@@ -1,0 +1,156 @@
+import { readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterAll, describe, expect, it } from "vitest";
+
+import { requestBytes, postJson } from "../../src/core/http";
+import { isMoonvyError, MoonvyError } from "../../src/errors";
+import { createFakeFetch, jsonResponse } from "../helpers/fakeFetch";
+
+const TOKEN = "secret-token-123";
+
+describe("requestBytes", () => {
+  it("returns status, content type and bytes", async () => {
+    const { fetch, requests } = createFakeFetch(
+      () => new Response("hello", { headers: { "content-type": "text/plain" } }),
+    );
+    const response = await requestBytes(
+      "https://a.moonvy.com/x",
+      { timeoutMs: 1000, label: "Test" },
+      fetch,
+    );
+    expect(response).toEqual({
+      status: 200,
+      contentType: "text/plain",
+      bytes: new TextEncoder().encode("hello"),
+    });
+    expect(requests[0]?.method).toBe("GET");
+  });
+
+  it("reports non-2xx statuses with a redacted snippet", async () => {
+    const { fetch } = createFakeFetch(
+      () => new Response(`denied for Bearer ${TOKEN}`, { status: 403 }),
+    );
+    const error = await requestBytes(
+      "https://a.moonvy.com/x",
+      { timeoutMs: 1000, label: "Download" },
+      fetch,
+    ).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(MoonvyError);
+    expect(error).toMatchObject({ code: "HTTP_ERROR", status: 403 });
+    expect((error as Error).message).toBe(
+      "Download returned HTTP 403: denied for Bearer [REDACTED].",
+    );
+  });
+
+  it("enforces maxBytes even without a content-length header", async () => {
+    const { fetch } = createFakeFetch(() => new Response("0123456789"));
+    await expect(
+      requestBytes(
+        "https://a.moonvy.com/x",
+        { timeoutMs: 1000, maxBytes: 5, label: "Download" },
+        fetch,
+      ),
+    ).rejects.toMatchObject({ code: "LIMIT_EXCEEDED" });
+  });
+
+  it("rejects early when content-length exceeds maxBytes", async () => {
+    const { fetch } = createFakeFetch(
+      () => new Response("x", { headers: { "content-length": "999" } }),
+    );
+    await expect(
+      requestBytes(
+        "https://a.moonvy.com/x",
+        { timeoutMs: 1000, maxBytes: 5, label: "Download" },
+        fetch,
+      ),
+    ).rejects.toThrowError(/exceeds the configured limit of 5 bytes/);
+  });
+
+  it("maps network failures and timeouts to HTTP_ERROR", async () => {
+    const failing = createFakeFetch(() => {
+      throw new Error("getaddrinfo ENOTFOUND a.test");
+    });
+    await expect(
+      requestBytes("https://a.moonvy.com/x", { timeoutMs: 1000, label: "Download" }, failing.fetch),
+    ).rejects.toMatchObject({ code: "HTTP_ERROR" });
+
+    const aborting = createFakeFetch(() => {
+      const error = new Error("The operation was aborted");
+      error.name = "AbortError";
+      throw error;
+    });
+    await expect(
+      requestBytes(
+        "https://a.moonvy.com/x",
+        { timeoutMs: 1000, label: "Download" },
+        aborting.fetch,
+      ),
+    ).rejects.toThrowError(/timed out after 1000 ms/);
+  });
+});
+
+describe("postJson", () => {
+  const init = { token: TOKEN, body: { a: 1 }, path: "/anynode/get", timeoutMs: 1000 };
+
+  it("sends a bearer-authenticated JSON body and parses the response", async () => {
+    const { fetch, requests } = createFakeFetch(() => jsonResponse({ ok: true }));
+    await expect(postJson("https://a.moonvy.com/anynode/get", init, fetch)).resolves.toEqual({
+      ok: true,
+    });
+    expect(requests[0]).toMatchObject({
+      url: "https://a.moonvy.com/anynode/get",
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${TOKEN}`,
+      },
+      body: { a: 1 },
+    });
+  });
+
+  it("maps API failures to API_ERROR without leaking the token", async () => {
+    const { fetch } = createFakeFetch(() => new Response(`Bearer ${TOKEN}`, { status: 401 }));
+    const error = await postJson("https://a.moonvy.com/anynode/get", init, fetch).catch(
+      (e: unknown) => e,
+    );
+    expect(isMoonvyError(error)).toBe(true);
+    expect(error).toMatchObject({ code: "API_ERROR", status: 401 });
+    expect((error as Error).message).not.toContain(TOKEN);
+  });
+
+  it("maps non-JSON responses to DECODE_ERROR", async () => {
+    const { fetch } = createFakeFetch(() => new Response("<html>gateway</html>"));
+    await expect(postJson("https://a.moonvy.com/anynode/get", init, fetch)).rejects.toMatchObject({
+      code: "DECODE_ERROR",
+    });
+  });
+});
+
+describe("filesystem helpers", () => {
+  const dir = join(tmpdir(), `mcp-server-moonvy-fs-${process.pid}`);
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("writeFileExclusive creates a file once and refuses to overwrite", async () => {
+    const { ensureDirectory, resolveOutputDir, writeFileExclusive } =
+      await import("../../src/utils/fs");
+    await rm(dir, { recursive: true, force: true });
+    const root = resolveOutputDir(dir);
+    await ensureDirectory(join(root, "nested"));
+    await writeFileExclusive(join(root, "nested", "a.png"), new TextEncoder().encode("abc"));
+
+    expect(await readFile(join(root, "nested", "a.png"), "utf8")).toBe("abc");
+    await expect(
+      writeFileExclusive(join(root, "nested", "a.png"), new TextEncoder().encode("zzz")),
+    ).rejects.toMatchObject({ code: "IO_ERROR" });
+    expect(await readFile(join(root, "nested", "a.png"), "utf8")).toBe("abc");
+  });
+
+  it("resolveOutputDir rejects relative paths", async () => {
+    const { resolveOutputDir } = await import("../../src/utils/fs");
+    expect(() => resolveOutputDir("assets")).toThrowError(/absolute/);
+  });
+});

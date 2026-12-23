@@ -1,0 +1,66 @@
+import { z } from "zod";
+
+import {
+  ASSET_TYPES,
+  LISTING_LIMITS,
+  SLICE_FORMATS,
+  SLICE_SCALES,
+  TRAVERSAL_LIMITS,
+} from "../constants";
+
+/** 月维链接，具体校验见 `parseMoonvyUrl`。 */
+export const designUrlSchema = z
+  .string()
+  .min(1)
+  .describe(
+    "Moonvy URL such as https://moonvy.com/project/<projectId>/<dirId>/<fileId>. " +
+      "A project or directory URL works for moonvy_list_pages only.",
+  );
+
+export const frameIdSchema = z
+  .string()
+  .min(1)
+  .optional()
+  .describe(
+    "Optional frame (artboard) ID from moonvy_get_design; restricts the scope to that frame.",
+  );
+
+export const maxNodesSchema = z
+  .number()
+  .int()
+  .min(1)
+  .max(TRAVERSAL_LIMITS.hardMaxNodes)
+  .default(TRAVERSAL_LIMITS.defaultMaxNodes)
+  .describe(`Maximum number of layers to return (default ${TRAVERSAL_LIMITS.defaultMaxNodes}).`);
+
+export const includeHiddenSchema = z
+  .boolean()
+  .default(false)
+  .describe("Include layers hidden in the design.");
+
+export const outputDirSchema = z
+  .string()
+  .min(1)
+  .describe("Absolute path of an existing or creatable local directory.");
+
+export const sliceFormatSchema = z.enum(SLICE_FORMATS);
+export const sliceScaleSchema = z.literal([...SLICE_SCALES]);
+export const assetTypeSchema = z.enum(ASSET_TYPES);
+
+export const listingLimitSchema = z
+  .number()
+  .int()
+  .min(1)
+  .max(LISTING_LIMITS.hardMaxLimit)
+  .default(LISTING_LIMITS.defaultLimit)
+  .describe(`Maximum number of entries to return (default ${LISTING_LIMITS.defaultLimit}).`);
+
+export const maxApiPagesSchema = z
+  .number()
+  .int()
+  .min(1)
+  .max(LISTING_LIMITS.hardMaxApiPages)
+  .default(LISTING_LIMITS.defaultMaxApiPages)
+  .describe(
+    `Maximum number of API pages to request (default ${LISTING_LIMITS.defaultMaxApiPages}).`,
+  );

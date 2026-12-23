@@ -1,0 +1,111 @@
+# moonvy-mcp-final
+
+月维（Moonvy）设计稿 MCP Server 最终版：让 AI 读取设计稿图层、精确样式、CSS、设计 Token，导出切图，并按名字索引整个项目。
+
+取长补短自三个开源实现（见文末致谢），token 手动输入，无浏览器自动化、无 OpenCLI、无子进程。
+
+## 快速开始
+
+需要 Bun ≥ 1.4。登录月维打开任意设计稿，在浏览器控制台执行并复制 token：
+
+```js
+copy(window.app?.api?.$options?.token);
+```
+
+token 等同账号凭据，只放本机 MCP 配置的 env，不要提交到 Git。
+
+Claude Code：
+
+```bash
+claude mcp add -s project moonvy --env MOONVY_TOKEN=<your-token> -- bun /path/to/moonvy-mcp-final/dist/index.js
+```
+
+Cursor / Claude Desktop / Cherry Studio（`mcpServers` JSON）：
+
+```json
+{
+  "mcpServers": {
+    "moonvy": {
+      "command": "bun",
+      "args": ["/path/to/moonvy-mcp-final/dist/index.js"],
+      "env": { "MOONVY_TOKEN": "<your-token>" }
+    }
+  }
+}
+```
+
+Codex（`~/.codex/config.toml`）：
+
+```toml
+[mcp_servers.moonvy]
+command = "bun"
+args = ["/path/to/moonvy-mcp-final/dist/index.js"]
+env = { MOONVY_TOKEN = "<your-token>" }
+tool_timeout_sec = 180
+```
+
+本地构建：`bun install && bun run build && bun test`。
+
+## 工具（15 个）
+
+| 工具                      | 用途                                                               |
+| ------------------------- | ------------------------------------------------------------------ |
+| `moonvy_parse_url`        | 校验链接、拆 project/dir/file ID（无需 token）                     |
+| `moonvy_list_pages`       | BFS 列项目目录与设计文件                                           |
+| `moonvy_get_design`       | 标题、画板 ID/尺寸、预览、版本                                     |
+| `moonvy_list_layers`      | 扁平图层索引（找 nodeId）                                          |
+| `moonvy_get_node_style`   | 单节点精确样式 + 可直接用的 CSS（多段文本全量）                    |
+| `moonvy_get_tree`         | 嵌套图层树（可带样式、限深限量）                                   |
+| `moonvy_extract_tokens`   | 颜色/渐变/字体/字号/行高/圆角/间距/阴影 + 频次                     |
+| `moonvy_get_ui_spec`      | 前端首选：meta + tokens + 样式树 + 实现说明一次返回                |
+| `moonvy_list_slices`      | 列已标记切图及 variant                                             |
+| `moonvy_export_slices`    | 批量导出 png/jpeg/webp/avif/jxl/svg/pdf × 1/2/3x，不覆盖、逐项容错 |
+| `moonvy_download_asset`   | 下载切图/快照/图片填充/整文件，不覆盖、扩展名白名单                |
+| `moonvy_sync_project`     | 同步项目索引到 `<workspace>/.moonvy-mcp/catalog.json`              |
+| `moonvy_search_designs`   | 按名字/别名/标签搜索引（离线）                                     |
+| `moonvy_get_tree_by_name` | 按名字取样式树；重名返回 ambiguous 候选                            |
+| `moonvy_clear_cache`      | 清 genome 内存缓存                                                 |
+
+## 推荐工作流
+
+1. 首次：`moonvy_sync_project`（projectUrl + 前端项目绝对路径 workspaceDir），生成 `.moonvy-mcp/catalog.json`；在 `aliases.json` 维护代码文件→设计稿名映射，如 `{"pages/index/index.vue": "首页"}`，也支持一个别名映射到多个设计稿。
+2. 开发时：`moonvy_search_designs` / `moonvy_get_tree_by_name` 按名字、ID、URL、别名或标签取稿，不用贴 UUID 链接。
+3. 还原：`moonvy_get_ui_spec` 拿精确值，别靠看图猜；真实颜色常在子节点 `bg`/`text`/`Path` 上。
+4. 切图：`moonvy_list_slices` → `moonvy_export_slices`。
+
+业务项目 `.gitignore` 建议：`.moonvy-mcp/cache/`；设计名敏感则整个 `.moonvy-mcp/` 不提交。catalog 只存白名单字段，不存 token/cookie/原始响应。
+
+## 环境变量
+
+| 变量                                   | 必选 | 说明                                                                                                  |
+| -------------------------------------- | ---- | ----------------------------------------------------------------------------------------------------- |
+| `MOONVY_TOKEN`                         | 是   | 月维访问令牌（手动填）                                                                                |
+| `MOONVY_ENV_FILE`                      | 否   | 显式指定要加载的 env 文件；默认不加载 cwd `.env`                                                      |
+| `MOONVY_API_BASE`                      | 否   | 默认 `https://global-api.moonvy.com/v2`；非官方域名需同时设 `MOONVY_ALLOW_CUSTOM_API=1`，且必须 https |
+| `MOONVY_CSS_UNIT`                      | 否   | `auto`（默认）/ `px` / `rpx`；≤750px 画板自动 rpx                                                     |
+| `MOONVY_RPX_BASE_WIDTH`                | 否   | 默认 750                                                                                              |
+| `MOONVY_RPX_SCALE`                     | 否   | 固定 `1px = N rpx` 系数                                                                               |
+| `MOONVY_CACHE_TTL_MS`                  | 否   | genome 缓存，默认 300000                                                                              |
+| `MOONVY_MAX_GENOME_BYTES`              | 否   | 下载上限，默认 50MB                                                                                   |
+| `MOONVY_MAX_GENOME_UNCOMPRESSED_BYTES` | 否   | 解压后上限，默认 200MB                                                                                |
+| `MOONVY_DEBUG`                         | 否   | `1` 输出调试日志到 stderr                                                                             |
+
+## 安全边界
+
+- token 只从 env（或显式 `MOONVY_ENV_FILE`）读取；不自动加载 cwd `.env`，防仓库投毒改 API 基址偷 token。
+- API 基址锁 https 官方域名；genome/资源下载仅 `https://*.moonvy.com`，拒私网/回环，重定向逐跳校验。
+- 解压有上限；下载不覆盖已有文件、扩展名白名单；节点精确匹配，多命中报错不猜。
+- 所有输出脱敏（敏感键、Bearer/JWT、URL 查询串）；设计稿文本视为不可信数据。
+
+## 限制
+
+- 只读，不改设计；不支持分享链接（`/share/...`），需账号 token + `/project/...` 链接。
+- genome 为逆向格式，字段别名防御式读取；月维改版可能需跟进。
+
+## 致谢与来源
+
+- 骨架与切图/CSS 管线：[louhaojie99/mcp-server-moonvy](https://github.com/louhaojie99/mcp-server-moonvy)（MIT，见 LICENSE）
+- CSS 面板还原算法与基线方法论：[Cc-Zzh1/moonvy-ui-mcp](https://github.com/Cc-Zzh1/moonvy-ui-mcp)（MIT）
+- 项目索引工作流思想：cinob/moonvy-design-mcp（无 LICENSE，本项目为 clean-room 重写，未复制其代码）
+
+MIT License。

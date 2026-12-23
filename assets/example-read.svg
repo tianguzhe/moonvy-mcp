@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="430" height="190" viewBox="0 0 430 190" role="img"><defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#374151"/>
+    </marker>
+    <filter id="shadow" x="-10%" y="-20%" width="120%" height="150%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#6d28d9" flood-opacity="0.12"/>
+    </filter>
+    <style>
+      .t { font: 600 17px -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif; fill: #1f2937; text-anchor: middle; }
+      .s { font: 14px -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif; fill: #4b5563; text-anchor: middle; }
+      .ct { font: 600 16px -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif; fill: #1f2937; }
+      .cs { font: 13px -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif; fill: #4b5563; }
+      .a { fill: none; stroke: #374151; stroke-width: 2; stroke-linejoin: round; marker-end: url(#arrow); }
+      .b { marker-start: url(#arrow); }
+      .i { fill: none; stroke: #7c3aed; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+      .m { font: 12.5px "SF Mono", Menlo, Consolas, "PingFang SC", monospace; fill: #374151; }
+      .k { fill: #7c3aed; }
+    </style>
+  </defs><rect width="430" height="190" fill="#fff"/><rect x="20" y="30" width="120" height="130" rx="10" fill="#f7f5fe" stroke="#c4b5fd" stroke-width="1.5"/><rect x="34" y="46" width="62" height="9" rx="4" fill="#c4b5fd"/><rect x="34" y="62" width="40" height="9" rx="4" fill="#ddd6fe"/><rect x="34" y="112" width="92" height="30" rx="8" fill="#3b82f6"/><rect x="29" y="107" width="102" height="40" rx="11" fill="none" stroke="#7c3aed" stroke-width="1.5" stroke-dasharray="5 4"/><path d="M156,95 H186" class="a"/><rect x="198" y="22" width="212" height="146" rx="10" fill="#1f2937"/><text x="214" y="52" class="m" fill="#e5e7eb"><tspan class="k">width</tspan>: <tspan fill="#e5e7eb">240rpx;</tspan></text><text x="214" y="76" class="m" fill="#e5e7eb"><tspan class="k">height</tspan>: <tspan fill="#e5e7eb">80rpx;</tspan></text><text x="214" y="100" class="m" fill="#e5e7eb"><tspan class="k">border-radius</tspan>: <tspan fill="#e5e7eb">16rpx;</tspan></text><text x="214" y="124" class="m" fill="#e5e7eb"><tspan class="k">background</tspan>: <tspan fill="#e5e7eb">#1677ff;</tspan></text><text x="214" y="148" class="m" fill="#e5e7eb"><tspan class="k">color</tspan>: <tspan fill="#e5e7eb">#ffffff;</tspan></text></svg>

@@ -1,0 +1,221 @@
+import type { FillStyle, Point } from "../../types/style";
+import { clamp, roundTo, toFiniteNumber } from "../../utils/number";
+import { asRecord, isRecord, stringify, type JsonObject } from "../../utils/record";
+
+interface GradientGeometry {
+  angle: number;
+  offset: number;
+  scale: number;
+}
+
+interface Rgba {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+}
+
+const toChannel = (value: number): number => Math.max(0, Math.min(255, Math.round(value)));
+
+/** 规范化颜色，通道取值可能是 0-255 或 0-1。 */
+const rgbaChannels = (color: JsonObject): Rgba => {
+  let r = toFiniteNumber(color.r) ?? 0;
+  let g = toFiniteNumber(color.g) ?? 0;
+  let b = toFiniteNumber(color.b) ?? 0;
+  // 三个通道都不超过 1，说明是归一化取值。
+  if (r <= 1 && g <= 1 && b <= 1) {
+    r *= 255;
+    g *= 255;
+    b *= 255;
+  }
+  return {
+    r: toChannel(r),
+    g: toChannel(g),
+    b: toChannel(b),
+    a: clamp(color.a ?? color.alpha, 0, 1, 1),
+  };
+};
+
+/** 颜色转为 CSS：不透明时为 `#rrggbb`，否则为 `rgba()`。 */
+export const colorToCss = (color: unknown, opacity: unknown = 1): string | null => {
+  if (!isRecord(color)) return null;
+  const channels = rgbaChannels(color);
+  const alpha = clamp(channels.a * (toFiniteNumber(opacity) ?? 1), 0, 1, 1);
+  if (alpha < 0.9999) {
+    return `rgba(${channels.r}, ${channels.g}, ${channels.b}, ${roundTo(alpha)})`;
+  }
+  return `#${[channels.r, channels.g, channels.b]
+    .map((value) => value.toString(16).padStart(2, "0"))
+    .join("")}`;
+};
+
+const isNullish = (value: unknown): boolean => value === null || value === undefined;
+
+/** 读取渐变的控制点，坐标缺失时返回 null。 */
+export const gradientPoint = (point: unknown): Point | null => {
+  if (!isRecord(point) || isNullish(point.x) || isNullish(point.y)) return null;
+  const x = toFiniteNumber(point.x);
+  const y = toFiniteNumber(point.y);
+  return x === null || y === null ? null : { x, y };
+};
+
+/**
+ * 把渐变控制点（`from`、`to`、`aspect`）换算为 CSS 渐变的角度与位置；
+ * 数据不完整时返回 null，改用 `angle` 字段。
+ */
+const linearGradientGeometry = (gradient: JsonObject): GradientGeometry | null => {
+  if (gradient.onlyAngle) return null;
+  const from = gradientPoint(gradient.from);
+  const to = gradientPoint(gradient.to);
+  const aspect = gradientPoint(gradient.aspect);
+  if (!from || !to || !aspect) return null;
+
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const distance = Math.hypot(dx, dy);
+  const cross = dx * (aspect.y - from.y) - dy * (aspect.x - from.x);
+  if (distance < 1e-10 || Math.abs(cross) < 1e-10) return null;
+
+  let angle = (Math.atan2(from.y - aspect.y, from.x - aspect.x) * 180) / Math.PI;
+  if (cross > 0) angle -= 180;
+  angle = (angle + 360) % 360;
+
+  const radians = (angle * Math.PI) / 180;
+  const direction = { x: Math.sin(radians), y: -Math.cos(radians) };
+  const length = Math.abs(direction.x) + Math.abs(direction.y);
+  const start = { x: 0.5 - (direction.x * length) / 2, y: 0.5 - (direction.y * length) / 2 };
+  const offset = ((from.x - start.x) * direction.x + (from.y - start.y) * direction.y) / length;
+  return { angle: roundTo(angle, 2) ?? 0, offset, scale: distance / length };
+};
+
+/** 格式化单个渐变色标。 */
+const gradientStopToCss = (
+  stop: unknown,
+  fillOpacity: unknown,
+  cssPosition: number | null | undefined,
+): string => {
+  const record = asRecord(stop);
+  const color = colorToCss(
+    record.color ?? stop,
+    (toFiniteNumber(record.opacity) ?? 1) * (toFiniteNumber(fillOpacity) ?? 1),
+  );
+
+  // `undefined` 表示按原始比例计算位置。
+  let position: number | null;
+  if (cssPosition === undefined) {
+    const raw = toFiniteNumber(record.position ?? record.offset);
+    position = raw === null ? null : raw <= 1 ? raw * 100 : raw;
+  } else {
+    position = cssPosition;
+  }
+
+  return [color, position === null ? null : `${roundTo(position, 2)}%`]
+    .filter((part): part is string => part !== null)
+    .join(" ");
+};
+
+/** 单个填充的 CSS 值，不可见或无法识别时返回 null。 */
+export const fillToCss = (fill: unknown): string | null => {
+  if (!isRecord(fill) || fill.visible === false) return null;
+
+  const opacity = fill.opacity ?? 1;
+  const gradient = asRecord(fill.gradient ?? fill);
+  const stops = gradient.stops ?? gradient.gradientStops ?? gradient.colors;
+
+  if (Array.isArray(stops) && stops.length > 0) {
+    const kind = String(gradient.type ?? fill.gradientType ?? fill.type ?? "").toLowerCase();
+    const isRadial = kind.includes("radial");
+    const prefix = isRadial ? "radial-gradient" : "linear-gradient";
+    const angle = toFiniteNumber(gradient.angle ?? gradient.degree ?? fill.angle ?? fill.degree);
+    const geometry = isRadial ? null : linearGradientGeometry(gradient);
+
+    let head = "";
+    if (!isRadial) {
+      const cssAngle = geometry?.angle ?? angle;
+      if (cssAngle !== null) head = `${roundTo(cssAngle, 2)}deg, `;
+    } else {
+      const from = gradientPoint(gradient.from);
+      if (from) {
+        let size = "circle";
+        const to = gradientPoint(gradient.to);
+        const aspect = gradientPoint(gradient.aspect);
+        if (to && aspect) {
+          const points = [from, to, aspect];
+          const width = Math.max(...points.map((p) => p.x)) - Math.min(...points.map((p) => p.x));
+          const height = Math.max(...points.map((p) => p.y)) - Math.min(...points.map((p) => p.y));
+          size = `${roundTo(width * 100, 2)}% ${roundTo(height * 100, 2)}%`;
+        }
+        head = `${size} at ${roundTo(from.x * 100, 2)}% ${roundTo(from.y * 100, 2)}%, `;
+      }
+    }
+
+    const cssStops = stops
+      .map((stop) => {
+        const record = asRecord(stop);
+        const rawPosition = toFiniteNumber(record.position ?? record.offset);
+        // 色标位置是比例，可能超出 [0, 1]。
+        let cssPosition: number | null | undefined;
+        if (rawPosition === null) cssPosition = null;
+        else if (geometry) cssPosition = (rawPosition * geometry.scale + geometry.offset) * 100;
+        else if (fill.gradient) cssPosition = rawPosition * 100;
+        else cssPosition = undefined;
+        return gradientStopToCss(stop, opacity, cssPosition);
+      })
+      .filter((part): part is string => part !== "");
+
+    return `${prefix}(${head}${cssStops.join(", ")})`;
+  }
+
+  if (fill.type === "color" || fill.color) return colorToCss(fill.color ?? fill, opacity);
+
+  if (fill.type === "image" || fill.imageHash || fill.hash) {
+    return `image:${stringify(fill.imageHash ?? fill.hash ?? fill.id, "unknown")}`;
+  }
+  return null;
+};
+
+/** 填充的结构化描述。 */
+export const normalizeFillDetail = (fill: unknown): FillStyle => {
+  const record = asRecord(fill);
+  const gradient = asRecord(record.gradient ?? record);
+  const stops = gradient.stops ?? gradient.gradientStops ?? gradient.colors;
+
+  if (Array.isArray(stops) && stops.length > 0) {
+    return {
+      type: stringify(gradient.type ?? record.type, "gradient"),
+      opacity: roundTo(record.opacity ?? 1) ?? 1,
+      css: fillToCss(fill),
+      gradient: {
+        type: stringify(gradient.type ?? record.gradientType, "linear"),
+        stops: stops.map((stop) => {
+          const entry = asRecord(stop);
+          const color = colorToCss(
+            entry.color ?? stop,
+            (toFiniteNumber(entry.opacity) ?? 1) * (toFiniteNumber(record.opacity) ?? 1),
+          );
+          return { color, position: roundTo(entry.position ?? entry.offset) };
+        }),
+        from: gradientPoint(gradient.from),
+        to: gradientPoint(gradient.to),
+        aspect: gradientPoint(gradient.aspect),
+        angle: roundTo(gradient.angle ?? gradient.degree),
+        onlyAngle: typeof gradient.onlyAngle === "boolean" ? gradient.onlyAngle : null,
+      },
+    };
+  }
+
+  if (record.type === "image" || record.imageHash || record.hash) {
+    return {
+      type: "image",
+      opacity: roundTo(record.opacity ?? 1) ?? 1,
+      css: fillToCss(fill),
+      imageHash: stringify(record.imageHash ?? record.hash ?? record.id, "") || null,
+    };
+  }
+
+  return {
+    type: stringify(record.type, "color"),
+    opacity: roundTo(record.opacity ?? 1) ?? 1,
+    css: fillToCss(fill),
+  };
+};

@@ -1,0 +1,350 @@
+import { describe, expect, it } from "vitest";
+
+import { colorToCss, fillToCss } from "../../src/core/genome/fill";
+import { createGenomeReader, type GenomeReader } from "../../src/core/genome/reader";
+import { styleToCss } from "../../src/core/genome/style";
+import { inferDesignUnits } from "../../src/core/genome/units";
+import type { Genome, GenomeNode } from "../../src/types/moonvy";
+import type { UnitConfig } from "../../src/types/style";
+import { buttonGradient, nativeGenome, sampleGenome } from "../fixtures/genome";
+
+const reader = (genome: unknown, unit: Partial<UnitConfig> = {}): GenomeReader =>
+  createGenomeReader(genome, { cssUnit: "auto", rpxBaseWidth: 750, rpxScale: null, ...unit });
+
+/** 把节点放进 375px 的画板。 */
+const styleForNode = (
+  node: GenomeNode,
+  unit: Partial<UnitConfig> = {},
+): { design: Genome; style: ReturnType<GenomeReader["extractNodeStyle"]> } => {
+  const frame = {
+    id: "frame",
+    type: "artboard",
+    rect: { x: 0, y: 0, w: 375, h: 812 },
+    children: [node],
+  };
+  const design = { pages: [frame] };
+  return { design, style: reader(design, unit).extractNodeStyle(node, frame) };
+};
+
+const gradientStyle = (gradient: object, extra: Record<string, unknown> = {}) =>
+  styleForNode({
+    id: "gradient",
+    rect: { x: 0, y: 0, w: 112, h: 34 },
+    fills: [{ type: "gradient", gradient, ...extra }],
+  });
+
+describe("inferDesignUnits", () => {
+  it("maps a 375px mobile artboard onto 750rpx", () => {
+    const units = inferDesignUnits(375, { cssUnit: "auto", rpxBaseWidth: 750, rpxScale: null });
+    expect(units).toMatchObject({ cssUnit: "rpx", scale: 2, relation: "1px = 2rpx" });
+    expect(units.strategy).toBe("auto-from-artboard-width");
+    expect(units.rpxBaseWidth).toBe(750);
+  });
+
+  it("keeps px for wide artboards and honors forced units", () => {
+    const auto = { cssUnit: "auto", rpxBaseWidth: 750, rpxScale: null } as const;
+    expect(inferDesignUnits(1440, auto)).toMatchObject({
+      cssUnit: "px",
+      scale: 1,
+      rpxBaseWidth: null,
+    });
+    expect(inferDesignUnits(1440, { ...auto, cssUnit: "rpx" }).cssUnit).toBe("rpx");
+    expect(inferDesignUnits(375, { ...auto, cssUnit: "px" }).cssUnit).toBe("px");
+  });
+
+  it("applies a fixed rpx scale and falls back for unknown widths", () => {
+    const fixed = inferDesignUnits(375, { cssUnit: "rpx", rpxBaseWidth: 750, rpxScale: 3 });
+    expect(fixed.scale).toBe(3);
+    expect(inferDesignUnits(0, { cssUnit: "rpx", rpxBaseWidth: 750, rpxScale: null }).scale).toBe(
+      2,
+    );
+  });
+});
+
+describe("colorToCss", () => {
+  it("supports both 0-255 and normalized channels", () => {
+    expect(colorToCss({ r: 22, g: 119, b: 255 })).toBe("#1677ff");
+    expect(colorToCss({ r: 1, g: 0, b: 0 }, 0.5)).toBe("rgba(255, 0, 0, 0.5)");
+    expect(colorToCss({ r: 158, g: 122, b: 212, alpha: 0.1 })).toBe("rgba(158, 122, 212, 0.1)");
+  });
+
+  it("returns null for non-color input", () => {
+    expect(colorToCss(null)).toBeNull();
+    expect(colorToCss("#fff")).toBeNull();
+    expect(fillToCss({ visible: false, color: { r: 1, g: 2, b: 3 } })).toBeNull();
+  });
+});
+
+describe("extractNodeStyle", () => {
+  it("includes parent-relative metrics and CSS", () => {
+    const found = reader(sampleGenome).findNode("1:4");
+    expect(found).not.toBeNull();
+    const style = reader(sampleGenome).extractNodeStyle(found!.node, found!.parent);
+
+    expect(style.layout).toMatchObject({ relativeX: 16, relativeY: 60, right: 207 });
+    expect(style.background).toBe("#1677ff");
+    expect(style.borderRadius).toBe(8);
+    expect(style.css).toMatchObject({ background: "#1677ff", width: "240rpx" });
+    expect(style.units.relation).toBe("1px = 2rpx");
+  });
+
+  it("normalizes native gradients, strokes, shadows and artboard coordinates", () => {
+    const found = reader(nativeGenome).findNode("1462:20618");
+    const style = reader(nativeGenome).extractNodeStyle(found!.node, found!.parent);
+
+    expect(style.layout).toMatchObject({
+      relativeX: 16,
+      relativeY: 268,
+      right: 16,
+      bottom: 480,
+      coordinateSpace: "parent",
+    });
+    expect(style.background).toBe(
+      "radial-gradient(192.34% 97.67% at 2.53% 2.33%, #f4edff 0%, #dff1ff 80.45%, #ffffff 100%)",
+    );
+    expect(style.fillDetails[0]?.gradient?.type).toBe("radial");
+    expect(style.borders[0]).toMatchObject({ width: 1, css: "2rpx solid #ffffff" });
+    expect(style.effects[0]).toMatchObject({
+      offsetX: 0,
+      offsetY: 4,
+      blur: 5.8,
+      spread: 0,
+      color: "rgba(158, 122, 212, 0.1)",
+      unit: "px",
+      css: "0rpx 8rpx 11.6rpx 0rpx rgba(158, 122, 212, 0.1)",
+    });
+    expect(style.css).toMatchObject({
+      boxShadow: "0rpx 8rpx 11.6rpx 0rpx rgba(158, 122, 212, 0.1)",
+      border: "2rpx solid #ffffff",
+      boxSizing: "border-box",
+      left: "32rpx",
+      top: "536rpx",
+    });
+  });
+
+  it("matches native linear gradient handles and stays consistent across readers", () => {
+    const { style, design } = gradientStyle(buttonGradient);
+    const expected = "linear-gradient(96deg, #38d5f1 0.98%, #9494ff 119.7%)";
+
+    expect(style.background).toBe(expected);
+    expect(style.fillDetails[0]?.css).toBe(expected);
+    expect(style.fillDetails[0]?.gradient).toMatchObject({ angle: 0, onlyAngle: false });
+    expect(reader(design).extractTokens().gradients).toEqual([expected]);
+    expect(reader(design).buildTree().tree[0]?.children?.[0]?.style).toEqual(style);
+  });
+
+  it("keeps onlyAngle semantics and out-of-range stop ratios", () => {
+    const gradient = {
+      ...buttonGradient,
+      onlyAngle: true,
+      angle: 45,
+      stops: buttonGradient.stops.map((stop, index) => ({ ...stop, position: index ? 1.2 : -0.2 })),
+    };
+    expect(gradientStyle(gradient).style.background).toBe(
+      "linear-gradient(45deg, #38d5f1 -20%, #9494ff 120%)",
+    );
+    expect(gradientStyle(gradient, { opacity: 0.5 }).style.background).toBe(
+      "linear-gradient(45deg, rgba(56, 213, 241, 0.5) -20%, rgba(148, 148, 255, 0.5) 120%)",
+    );
+  });
+
+  it("projects linear handles on every axis", () => {
+    const cases: [object, object, object, number][] = [
+      [{ x: 0, y: 0.5 }, { x: 1, y: 0.5 }, { x: 0, y: 1 }, 90],
+      [{ x: 1, y: 0.5 }, { x: 0, y: 0.5 }, { x: 1, y: 0 }, 270],
+      [{ x: 0.5, y: 1 }, { x: 0.5, y: 0 }, { x: 1, y: 1 }, 0],
+      [{ x: 0.5, y: 0 }, { x: 0.5, y: 1 }, { x: 0, y: 0 }, 180],
+    ];
+    for (const [from, to, aspect, angle] of cases) {
+      expect(gradientStyle({ ...buttonGradient, from, to, aspect }).style.background).toBe(
+        `linear-gradient(${angle}deg, #38d5f1 0%, #9494ff 100%)`,
+      );
+    }
+  });
+
+  it("falls back to a finite angle for incomplete gradient handles", () => {
+    const degenerate = [
+      { aspect: null },
+      { from: {} },
+      { to: buttonGradient.from },
+      { aspect: buttonGradient.from },
+    ];
+    for (const extra of degenerate) {
+      expect(gradientStyle({ ...buttonGradient, angle: 37, ...extra }).style.background).toBe(
+        "linear-gradient(37deg, #38d5f1 0%, #9494ff 100%)",
+      );
+    }
+    expect(
+      gradientStyle({ ...buttonGradient, type: "radial", aspect: null }).style.background,
+    ).toBe("radial-gradient(circle at 0% 10.29%, #38d5f1 0%, #9494ff 100%)");
+  });
+});
+
+describe("line heights", () => {
+  const textNode = (lineHeight: unknown): GenomeNode => ({
+    id: "text",
+    type: "text",
+    textbox: { text: "王三", segments: [{ fontSize: 16, lineHeight }] },
+  });
+
+  it("distinguishes percentage, pixel, automatic and missing line heights", () => {
+    const cases: [unknown, number | null, string | null, string | undefined][] = [
+      [{ value: 150, unit: "per" }, 150, "%", "150%"],
+      [{ value: 150, unit: "%" }, 150, "%", "150%"],
+      [{ value: 24, unit: "px" }, 24, "px", "48rpx"],
+      [{ value: 24 }, 24, "px", "48rpx"],
+      [24, 24, "px", "48rpx"],
+      [{ value: 0, unit: "px" }, 0, "px", "0rpx"],
+      ["auto", null, "auto", "normal"],
+      [null, null, null, undefined],
+      [undefined, null, null, undefined],
+    ];
+    for (const [lineHeight, value, unit, css] of cases) {
+      const node = textNode(lineHeight);
+      const { style, design } = styleForNode(node);
+      expect(style.typography).toMatchObject({ lineHeight: value, lineHeightUnit: unit });
+      expect(style.css.lineHeight).toBe(css);
+      const details = unit === null ? [] : [{ value, unit, css: css ?? null }];
+      expect(reader(design).extractTokens().lineHeightDetails).toEqual(details);
+      expect(reader(design).buildTree().tree[0]?.children?.[0]?.style).toEqual(style);
+    }
+  });
+
+  it("resolves linked text styles with local overrides", () => {
+    const node: GenomeNode = {
+      id: "text",
+      type: "text",
+      textLink: "shared",
+      textbox: { text: "标题", segments: [] },
+    };
+    const { design } = styleForNode(node);
+    design.styles = {
+      textStyles: [
+        { id: "shared", data: { fontSize: 16, lineHeight: { value: 150, unit: "per" } } },
+      ],
+    };
+    const r = reader(design);
+    expect(r.extractNodeStyle(node).css.lineHeight).toBe("150%");
+    node.textbox = {
+      ...(node.textbox as Record<string, unknown>),
+      segments: [{ lineHeight: { value: 24, unit: "px" } }],
+    };
+    expect(r.extractNodeStyle(node).css.lineHeight).toBe("48rpx");
+  });
+
+  it("scales lengths but never percentages or gradients", () => {
+    const pxUnits = { cssUnit: "px", scale: 1 } as const;
+    const gradient = gradientStyle(buttonGradient).style;
+    const pxGradient = styleToCss({ ...gradient, units: { ...gradient.units, ...pxUnits } });
+    expect(pxGradient.width).toBe("112px");
+    expect(pxGradient.background).toBe(gradient.css.background);
+
+    const text = styleForNode(textNode({ value: 150, unit: "per" })).style;
+    const pxText = styleToCss({ ...text, units: { ...text.units, ...pxUnits } });
+    expect(pxText.fontSize).toBe("16px");
+    expect(pxText.lineHeight).toBe("150%");
+  });
+
+  it("keeps line heights with identical values but different units apart", () => {
+    const nodes = ["per", "px"].map((unit) => ({
+      id: unit,
+      type: "text",
+      textbox: { text: "标题", segments: [{ lineHeight: { value: 150, unit } }] },
+    }));
+    const design: Genome = {
+      pages: [{ id: "frame", type: "artboard", rect: { w: 375, h: 812 }, children: nodes }],
+    };
+    const tokens = reader(design).extractTokens();
+    expect(tokens.lineHeights).toEqual([150]);
+    expect(tokens.lineHeightDetails).toHaveLength(2);
+    expect(tokens.lineHeightDetails.some((t) => t.unit === "%" && t.css === "150%")).toBe(true);
+    expect(tokens.lineHeightDetails.some((t) => t.unit === "px" && t.css === "300rpx")).toBe(true);
+  });
+
+  it("uses border-box only for inside strokes", () => {
+    for (const align of ["inside", "outside", "center"]) {
+      const { style } = styleForNode({
+        id: "border",
+        strokes: [{ w: 1, align, fills: [{ type: "color", color: { r: 255, g: 255, b: 255 } }] }],
+      });
+      expect(style.css.boxSizing).toBe(align === "inside" ? "border-box" : undefined);
+    }
+    expect(styleForNode({ id: "empty" }).style.css.boxSizing).toBeUndefined();
+  });
+});
+
+describe("traversal", () => {
+  it("builds metadata, a flat index, a tree and tokens", () => {
+    const r = reader(sampleGenome);
+    const meta = r.extractDesignMeta({ id: "file-1", name: "学校小程序" });
+    expect(meta.frameCount).toBe(1);
+    expect(meta.frames[0]?.width).toBe(375);
+    expect(meta).toMatchObject({ id: "file-1", title: "学校小程序", genomeVersion: 12 });
+
+    const flat = r.flatten({ maxNodes: 20 });
+    expect(flat.nodes).toHaveLength(4);
+    expect(flat.nodes.find((node) => node.id === "1:3")?.depth).toBe(2);
+
+    const tree = r.buildTree({ withStyle: true, maxDepth: 4, maxNodes: 20 });
+    expect(tree.nodeCount).toBe(4);
+    expect(tree.tree[0]?.children?.[0]?.children?.[0]?.text).toBe("新增学生");
+
+    const tokens = r.extractTokens();
+    expect(tokens.colors).toContain("#1677ff");
+    expect(tokens.fontSizes).toContain(18);
+    expect(tokens.fontFamilies).toContain("PingFang SC");
+    expect(tokens.radii).toEqual(expect.arrayContaining([8, 12]));
+    expect(tokens.spacing).toEqual(expect.arrayContaining([16, 20]));
+    expect(tokens.shadows).toHaveLength(1);
+  });
+
+  it("extracts version and update fields from file metadata", () => {
+    const meta = reader(nativeGenome).extractDesignMeta({
+      id: "file-1",
+      name: "学生档案",
+      _updateDate: "2026-09-01T02:55:08.483Z",
+      versionId: "version-1",
+      versionLastNo: 7,
+      versionLen: 9,
+    });
+    expect(meta.updatedAt).toBe("2026-09-01T02:55:08.483Z");
+    expect(meta.version).toEqual({ id: "version-1", number: 7, count: 9 });
+  });
+
+  it("finds nodes by full or short ID and rejects unknown frames", () => {
+    const r = reader(sampleGenome);
+    expect(r.findNode("1:3")?.node.id).toBe("1:3");
+    expect(r.findNode("page;1:3")?.node.id).toBe("1:3");
+    expect(r.findNode("9:9")).toBeNull();
+    expect(() => r.buildTree({ frameId: "9:9" })).toThrowError(/Frame 9:9 was not found/);
+  });
+
+  it("truncates by node count and depth", () => {
+    const r = reader(sampleGenome);
+    const limited = r.flatten({ maxNodes: 2 });
+    expect(limited.nodes).toHaveLength(2);
+    expect(limited.truncated).toBe(true);
+
+    const shallow = r.buildTree({ maxDepth: 1 });
+    expect(shallow.truncated).toBe(false);
+    expect(shallow.tree[0]?.children?.[0]?.childCount).toBe(2);
+  });
+
+  it("excludes hidden layers unless requested", () => {
+    const hidden: Genome = {
+      pages: [
+        {
+          id: "f",
+          rect: { w: 375, h: 812 },
+          children: [{ id: "a", visible: false }, { id: "b", hidden: true }, { id: "c" }],
+        },
+      ],
+    };
+    expect(
+      reader(hidden)
+        .flatten()
+        .nodes.map((node) => node.id),
+    ).toEqual(["f", "c"]);
+    expect(reader(hidden).flatten({ includeHidden: true }).nodes).toHaveLength(4);
+  });
+});

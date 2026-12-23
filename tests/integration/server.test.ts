@@ -1,0 +1,393 @@
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { loadConfig } from "../../src/config";
+import { SERVER_NAME, SERVER_VERSION } from "../../src/constants";
+import { createMcpServer } from "../../src/server";
+import type { Genome, JsonObject } from "../../src/types/moonvy";
+import { nativeGenome, sampleGenome } from "../fixtures/genome";
+import { createFakeFetch, jsonResponse, type RecordedRequest } from "../helpers/fakeFetch";
+import { pngDataUrl } from "../helpers/resources";
+
+const API = "https://api.test/v2";
+const FILE_URL = "https://moonvy.com/project/p/d/f";
+const GENOME_URL = "https://fs.moonvy.com/genome.json";
+
+const fileNode: JsonObject = {
+  id: "f",
+  name: "登录页",
+  files: { genome: { url: GENOME_URL } },
+  // 带签名的链接，查询串不能返回给模型。
+  preview: { large: "https://fs.moonvy.com/preview.png?token=preview-secret" },
+};
+
+type Responder = (request: RecordedRequest) => Response | undefined;
+
+/** 用假的月维 API 创建服务，并连接 MCP 客户端。 */
+const connect = async (respond: Responder = () => undefined, token = "t0ken") => {
+  const fetchImpl = createFakeFetch((request) => {
+    const custom = respond(request);
+    if (custom) return custom;
+    if (request.url === `${API}/anynode/get`) return jsonResponse({ data: { node: fileNode } });
+    if (request.url === GENOME_URL) return jsonResponse(sampleGenome);
+    return new Response("not found", { status: 404 });
+  }).fetch;
+
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const server = createMcpServer({
+    config: loadConfig({
+      MOONVY_TOKEN: token,
+      MOONVY_API_BASE: API,
+      MOONVY_ALLOW_CUSTOM_API: "1",
+      MOONVY_CACHE_TTL_MS: "60000",
+    }),
+    fetchImpl,
+  });
+  await server.connect(serverTransport);
+  const client = new Client({ name: "test-client", version: "0.0.0" });
+  await client.connect(clientTransport);
+  return client;
+};
+
+type ToolResult = Awaited<ReturnType<Client["callTool"]>>;
+
+/** 工具结果中的文本内容。 */
+const text = (result: ToolResult): string =>
+  (result.content as { type: string; text?: string }[]).find((block) => block.type === "text")
+    ?.text ?? "";
+
+/** 工具结果的 JSON 内容。 */
+const payload = <T>(result: ToolResult): T => JSON.parse(text(result)) as T;
+
+const TOOL_NAMES = [
+  "moonvy_parse_url",
+  "moonvy_list_pages",
+  "moonvy_get_design",
+  "moonvy_list_layers",
+  "moonvy_get_node_style",
+  "moonvy_get_tree",
+  "moonvy_extract_tokens",
+  "moonvy_get_ui_spec",
+  "moonvy_list_slices",
+  "moonvy_export_slices",
+  "moonvy_download_asset",
+  "moonvy_sync_project",
+  "moonvy_search_designs",
+  "moonvy_get_tree_by_name",
+  "moonvy_clear_cache",
+];
+
+describe("MCP server", () => {
+  it("announces itself and exposes all fifteen tools with annotations", async () => {
+    const client = await connect();
+    expect(client.getServerVersion()).toEqual({ name: SERVER_NAME, version: SERVER_VERSION });
+    expect(client.getInstructions()).toContain("moonvy_list_pages");
+
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name)).toEqual(TOOL_NAMES);
+    for (const tool of tools) {
+      expect(tool.description).toBeTruthy();
+      expect(tool.inputSchema.type).toBe("object");
+    }
+    expect(tools.find((t) => t.name === "moonvy_get_design")?.annotations).toMatchObject({
+      readOnlyHint: true,
+    });
+    expect(tools.find((t) => t.name === "moonvy_download_asset")?.annotations).toMatchObject({
+      destructiveHint: false,
+    });
+    await client.close();
+  });
+
+  it("validates tool arguments against the JSON schema", async () => {
+    const client = await connect();
+    const result = await client.callTool({
+      name: "moonvy_list_layers",
+      arguments: { url: FILE_URL, maxNodes: 999_999 },
+    });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toMatch(/maxNodes|999999/);
+
+    const badFormat = await client.callTool({
+      name: "moonvy_export_slices",
+      arguments: { url: FILE_URL, outputDir: "/tmp/x", formats: ["gif"] },
+    });
+    expect(badFormat.isError).toBe(true);
+    expect(text(badFormat)).toMatch(/Invalid option/);
+    await client.close();
+  });
+
+  it("serves unauthenticated tools without a token", async () => {
+    const client = await connect(undefined, "");
+    expect(
+      payload(await client.callTool({ name: "moonvy_parse_url", arguments: { url: FILE_URL } })),
+    ).toMatchObject({
+      projectId: "p",
+      fileId: "f",
+    });
+    expect(payload(await client.callTool({ name: "moonvy_clear_cache", arguments: {} }))).toEqual({
+      cleared: true,
+    });
+    const denied = await client.callTool({
+      name: "moonvy_get_design",
+      arguments: { url: FILE_URL },
+    });
+    expect(denied.isError).toBe(true);
+    expect(text(denied)).toContain("MOONVY_TOKEN is missing");
+    await client.close();
+  });
+
+  it("reads design metadata, layers, styles and tokens", async () => {
+    const client = await connect();
+
+    const design = payload<{ title: string; frames: { id: string }[]; preview: string }>(
+      await client.callTool({ name: "moonvy_get_design", arguments: { url: FILE_URL } }),
+    );
+    expect(design.title).toBe("登录页");
+    expect(design.frames[0]?.id).toBe("1:1");
+    // 查询串在返回前被移除。
+    expect(design.preview).toBe("https://fs.moonvy.com/preview.png");
+
+    const layers = payload<{ nodes: { id: string; depth: number }[] }>(
+      await client.callTool({ name: "moonvy_list_layers", arguments: { url: FILE_URL } }),
+    );
+    expect(layers.nodes.map((node) => node.id)).toEqual(["1:1", "1:2", "1:3", "1:4"]);
+
+    const style = payload<{
+      name: string;
+      parentId: string | null;
+      style: { css: Record<string, string> };
+    }>(
+      await client.callTool({
+        name: "moonvy_get_node_style",
+        arguments: { url: FILE_URL, nodeId: "1:4" },
+      }),
+    );
+    expect(style).toMatchObject({ name: "确认按钮", parentId: "1:2" });
+    expect(style.style.css).toMatchObject({ width: "240rpx", background: "#1677ff" });
+
+    const tokens = payload<{ colors: string[]; fontSizes: number[] }>(
+      await client.callTool({ name: "moonvy_extract_tokens", arguments: { url: FILE_URL } }),
+    );
+    expect(tokens.colors).toContain("#1677ff");
+    expect(tokens.fontSizes).toEqual([18]);
+
+    const spec = payload<{
+      design: { title: string };
+      tokens: { colors: string[] };
+      tree: unknown[];
+      nodeCount: number;
+      implementationNotes: string[];
+    }>(
+      await client.callTool({
+        name: "moonvy_get_ui_spec",
+        arguments: { url: FILE_URL, maxDepth: 4, maxNodes: 50 },
+      }),
+    );
+    expect(spec).toMatchObject({ design: { title: "登录页" }, nodeCount: 4 });
+    expect(spec.tokens.colors).toContain("#1677ff");
+    expect(spec.tree).toHaveLength(1);
+    expect(spec.implementationNotes.length).toBeGreaterThan(0);
+    await client.close();
+  });
+
+  it("applies unit conversion and frame scoping", async () => {
+    const client = await connect((request) =>
+      request.url === GENOME_URL ? jsonResponse(nativeGenome) : undefined,
+    );
+    const style = payload<{ style: { units: { relation: string }; css: Record<string, string> } }>(
+      await client.callTool({
+        name: "moonvy_get_node_style",
+        arguments: { url: FILE_URL, nodeId: "1462:20618" },
+      }),
+    );
+    expect(style.style.units.relation).toBe("1px = 2rpx");
+    expect(style.style.css.border).toBe("2rpx solid #ffffff");
+
+    const scoped = payload<{ tree: unknown[] }>(
+      await client.callTool({
+        name: "moonvy_get_tree",
+        arguments: { url: FILE_URL, frameId: "1462:20496" },
+      }),
+    );
+    expect(scoped.tree).toHaveLength(1);
+
+    const missing = await client.callTool({
+      name: "moonvy_get_tree",
+      arguments: { url: FILE_URL, frameId: "nope" },
+    });
+    expect(missing.isError).toBe(true);
+    expect(text(missing)).toContain("Frame nope was not found");
+    await client.close();
+  });
+
+  it("lists project pages", async () => {
+    const client = await connect((request) =>
+      request.url === `${API}/anynode/list`
+        ? jsonResponse({ list: [{ id: "file-1", type: "file", name: "登录页" }], hasNext: false })
+        : undefined,
+    );
+    const listing = payload<{ nodes: { id: string; url: string }[]; truncated: boolean }>(
+      await client.callTool({
+        name: "moonvy_list_pages",
+        arguments: { url: "https://moonvy.com/project/p" },
+      }),
+    );
+    expect(listing).toMatchObject({ truncated: false });
+    expect(listing.nodes[0]?.url).toBe("https://moonvy.com/project/p/file-1");
+    await client.close();
+  });
+
+  it("returns tool errors as isError results and keeps serving", async () => {
+    const client = await connect((request) =>
+      request.url === `${API}/anynode/get`
+        ? jsonResponse({ message: "Forbidden Bearer t0ken" }, 403)
+        : undefined,
+    );
+    const failed = await client.callTool({
+      name: "moonvy_get_design",
+      arguments: { url: FILE_URL },
+    });
+    expect(failed.isError).toBe(true);
+    expect(text(failed)).toContain("HTTP 403");
+    expect(text(failed)).not.toContain("t0ken");
+    expect(
+      payload(await client.callTool({ name: "moonvy_parse_url", arguments: { url: FILE_URL } })),
+    ).toHaveProperty("projectId", "p");
+    await client.close();
+  });
+});
+
+describe("asset tools over MCP", () => {
+  let dir: string;
+
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "mcp-server-moonvy-it-"));
+  });
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  /** 返回包含一个切图和一个画板快照的设计稿。 */
+  const connectWithSlice = async (png: string, large: string) => {
+    const genome: Genome = {
+      pages: [
+        {
+          id: "frame",
+          name: "Board",
+          snapshot: "snap-hash",
+          children: [
+            {
+              id: "2:1",
+              name: "Search Icon",
+              slices: { base: { id: "small", ratio: 1 }, max: { id: "large", ratio: 2 } },
+            },
+          ],
+        },
+      ],
+    };
+    return connect((request) => {
+      if (request.url === `${API}/anynode/get`) {
+        const node = { ...fileNode, meta: { assets: { small: png, large, "snap-hash": png } } };
+        return jsonResponse({ data: { node } });
+      }
+      return request.url === GENOME_URL ? jsonResponse(genome) : undefined;
+    });
+  };
+
+  it("lists, exports and downloads assets", async () => {
+    const client = await connectWithSlice(await pngDataUrl(8, 8), await pngDataUrl(16, 16));
+
+    const slices = payload<{ count: number; slices: { nodeId: string }[] }>(
+      await client.callTool({ name: "moonvy_list_slices", arguments: { url: FILE_URL } }),
+    );
+    expect(slices).toMatchObject({ count: 1 });
+    expect(slices.slices[0]?.nodeId).toBe("2:1");
+
+    const exported = payload<{ saved: number; files: { filename: string }[] }>(
+      await client.callTool({
+        name: "moonvy_export_slices",
+        arguments: {
+          url: FILE_URL,
+          outputDir: dir,
+          formats: ["png", "webp"],
+          scales: [1, 2],
+          rename: { "2:1": "search" },
+        },
+      }),
+    );
+    expect(exported.saved).toBe(4);
+    expect(exported.files.map((file) => file.filename).sort()).toEqual([
+      "search.png",
+      "search.webp",
+      "search@2x.png",
+      "search@2x.webp",
+    ]);
+    expect((await readdir(dir)).sort()).toEqual([
+      "search.png",
+      "search.webp",
+      "search@2x.png",
+      "search@2x.webp",
+    ]);
+
+    const downloaded = payload<{ success: boolean; path: string; type: string }>(
+      await client.callTool({
+        name: "moonvy_download_asset",
+        arguments: { url: FILE_URL, nodeId: "2:1", type: "snapshot", outputDir: dir },
+      }),
+    );
+    expect(downloaded).toMatchObject({ success: true, type: "snapshot" });
+    expect(downloaded.path).toBe(join(dir, "Board.png"));
+    await client.close();
+  });
+
+  it("downloads whole files and previews by top-level file ID", async () => {
+    const client = await connect((request) => {
+      if (request.url === `${API}/anynode/get`) {
+        const requested = (request.body as { id?: string }).id;
+        const node = {
+          id: "file-uuid",
+          name: "source file",
+          files: { file: { url: "https://fs.moonvy.com/design.sketch" } },
+          preview: { large: "https://fs.moonvy.com/large.png?sign=secret" },
+        };
+        return jsonResponse({ data: { node: requested === "file-uuid" ? node : {} } });
+      }
+      if (request.url === "https://fs.moonvy.com/design.sketch") {
+        return new Response("binary", { headers: { "content-type": "application/octet-stream" } });
+      }
+      return undefined;
+    });
+
+    const file = payload<{ filename: string; type: string; bytes: number }>(
+      await client.callTool({
+        name: "moonvy_download_asset",
+        arguments: { url: FILE_URL, nodeId: "file-uuid", outputDir: dir },
+      }),
+    );
+    // 空格被替换；无法识别 Content-Type 时不追加扩展名。
+    expect(file).toMatchObject({ filename: "source_file", type: "file", bytes: 6 });
+
+    const missing = await client.callTool({
+      name: "moonvy_download_asset",
+      arguments: { url: FILE_URL, nodeId: "unknown-id", outputDir: dir },
+    });
+    expect(missing.isError).toBe(true);
+    await client.close();
+  });
+
+  it("rejects relative output directories", async () => {
+    const client = await connect();
+    const result = await client.callTool({
+      name: "moonvy_export_slices",
+      arguments: { url: FILE_URL, outputDir: "assets" },
+    });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("absolute");
+    await client.close();
+  });
+});

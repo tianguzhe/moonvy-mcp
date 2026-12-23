@@ -1,0 +1,37 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["import", "jsdoc", "node", "promise", "vitest"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn",
+    "perf": "warn"
+  },
+  "rules": {
+    "no-explicit-any": "error",
+    "no-console": "error",
+    "func-style": ["error", "expression"],
+    "prefer-const": "error",
+    "eqeqeq": ["error", "always"],
+    "no-unused-vars": [
+      "error",
+      {
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_",
+        "caughtErrorsIgnorePattern": "^_"
+      }
+    ],
+    "import/no-cycle": "error",
+    "promise/prefer-await-to-then": "warn",
+    // Pagination, stream reading and ordered file exports are sequential by design.
+    "no-await-in-loop": "off"
+  },
+  "overrides": [
+    {
+      "files": ["tests/**", "examples/**"],
+      "rules": {
+        "no-console": "off"
+      }
+    }
+  ],
+  "ignorePatterns": ["dist", "coverage", ".workbuddy"]
+}

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "moonvy": {
+      "command": "bunx",
+      "args": ["--bun", "moonvy-mcp-final"],
+      "env": {
+        "MOONVY_TOKEN": "<your-token>"
+      }
+    }
+  }
+}

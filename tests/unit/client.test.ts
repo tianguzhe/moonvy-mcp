@@ -1,0 +1,248 @@
+import { gzipSync } from "node:zlib";
+
+import { describe, expect, it } from "vitest";
+
+import { loadConfig } from "../../src/config";
+import {
+  createMoonvyClient,
+  parseGenome,
+  type MoonvyClientDependencies,
+} from "../../src/core/client";
+import { sampleGenome } from "../fixtures/genome";
+import { createFakeFetch, jsonResponse } from "../helpers/fakeFetch";
+
+const API = "https://api.test/v2";
+const FILE_URL = "https://moonvy.com/project/p/d/f";
+const GENOME_URL = "https://fs.moonvy.com/genome.json";
+
+const fileNode = {
+  id: "f",
+  name: "登录页",
+  files: { genome: { url: GENOME_URL } },
+  preview: { large: "https://fs.moonvy.com/preview.png" },
+};
+
+const deps = (fetchImpl: MoonvyClientDependencies["fetchImpl"]): MoonvyClientDependencies => ({
+  config: {
+    ...loadConfig({ MOONVY_TOKEN: "t0ken", MOONVY_API_BASE: API, MOONVY_ALLOW_CUSTOM_API: "1" }),
+    cacheTtlMs: 60_000,
+  },
+  fetchImpl,
+});
+
+/** 按真实服务的方式响应 API 与 genome 请求。 */
+const moonvyFetch = (overrides: Record<string, () => Response> = {}) =>
+  createFakeFetch((request) => {
+    const responder = overrides[request.url];
+    if (responder) return responder();
+    if (request.url === `${API}/anynode/get`) return jsonResponse({ data: { node: fileNode } });
+    if (request.url === GENOME_URL) return jsonResponse(sampleGenome);
+    return new Response("not found", { status: 404 });
+  });
+
+describe("createMoonvyClient", () => {
+  it("parses URLs without touching the network or requiring a token", () => {
+    const { fetch, requests } = moonvyFetch();
+    const client = createMoonvyClient({
+      ...deps(fetch),
+      config: { ...deps(fetch).config, token: "" },
+    });
+    expect(client.parseUrl(FILE_URL)).toMatchObject({ projectId: "p", dirId: "d", fileId: "f" });
+    expect(requests).toHaveLength(0);
+  });
+
+  it("sends the bearer token and unwraps the node envelope", async () => {
+    const { fetch, requests } = moonvyFetch();
+    const node = await createMoonvyClient(deps(fetch)).fetchNodeFull("p", "f");
+    expect(node).toEqual(fileNode);
+    expect(requests[0]).toMatchObject({
+      url: `${API}/anynode/get`,
+      method: "POST",
+      headers: { authorization: "Bearer t0ken" },
+      body: { projectId: "p", id: "f", lv: "full" },
+    });
+  });
+
+  it("fails with AUTH_MISSING before any request when no token is set", async () => {
+    const { fetch, requests } = moonvyFetch();
+    const base = deps(fetch);
+    const client = createMoonvyClient({ ...base, config: { ...base.config, token: "" } });
+    await expect(client.fetchNodeFull("p", "f")).rejects.toMatchObject({ code: "AUTH_MISSING" });
+    expect(requests).toHaveLength(0);
+  });
+
+  it("surfaces API errors as API_ERROR", async () => {
+    const { fetch } = moonvyFetch({
+      [`${API}/anynode/get`]: () => jsonResponse({ message: "no access" }, 403),
+    });
+    await expect(createMoonvyClient(deps(fetch)).fetchNodeFull("p", "f")).rejects.toMatchObject({
+      code: "API_ERROR",
+      status: 403,
+    });
+  });
+
+  it("requires both identifiers", async () => {
+    const { fetch } = moonvyFetch();
+    await expect(createMoonvyClient(deps(fetch)).fetchNodeFull("p", "")).rejects.toMatchObject({
+      code: "VALIDATION",
+    });
+  });
+});
+
+describe("getDesignData", () => {
+  it("loads metadata and genome, and caches the genome across calls", async () => {
+    const { fetch, requests } = moonvyFetch();
+    const client = createMoonvyClient(deps(fetch));
+
+    const first = await client.getDesignData(FILE_URL);
+    expect(first.node).toEqual(fileNode);
+    expect(first.ids).toMatchObject({ projectId: "p", fileId: "f" });
+    expect(first.genome).toEqual(sampleGenome);
+
+    await client.getDesignData(FILE_URL);
+    const genomeRequests = requests.filter((r) => r.url === GENOME_URL);
+    expect(genomeRequests).toHaveLength(1);
+    // 元数据每次都重新获取。
+    expect(requests.filter((r) => r.url.endsWith("/anynode/get"))).toHaveLength(2);
+
+    client.clearCache();
+    await client.getDesignData(FILE_URL);
+    expect(requests.filter((r) => r.url === GENOME_URL)).toHaveLength(2);
+  });
+
+  it("expires cached genomes after the configured TTL", async () => {
+    let now = 0;
+    const { fetch, requests } = moonvyFetch();
+    const client = createMoonvyClient({ ...deps(fetch), now: () => now });
+    await client.getDesignData(FILE_URL);
+    now = 60_000;
+    await client.getDesignData(FILE_URL);
+    expect(requests.filter((r) => r.url === GENOME_URL)).toHaveLength(2);
+  });
+
+  it("rejects project roots and folders without a genome", async () => {
+    const { fetch } = moonvyFetch();
+    const client = createMoonvyClient(deps(fetch));
+    await expect(client.getDesignData("https://moonvy.com/project/p")).rejects.toMatchObject({
+      code: "INVALID_URL",
+    });
+
+    const folder = moonvyFetch({
+      [`${API}/anynode/get`]: () => jsonResponse({ data: { node: { id: "d" } } }),
+    });
+    await expect(
+      createMoonvyClient(deps(folder.fetch)).getDesignData("https://moonvy.com/project/p/d"),
+    ).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+  });
+});
+
+describe("parseGenome", () => {
+  it("decodes plain, gzipped and deflated JSON", () => {
+    const text = JSON.stringify(sampleGenome);
+    expect(parseGenome(new TextEncoder().encode(text))).toEqual(sampleGenome);
+    expect(parseGenome(gzipSync(text))).toEqual(sampleGenome);
+    expect(parseGenome(new TextEncoder().encode(`\uFEFF${text}`))).toEqual(sampleGenome);
+  });
+
+  it("rejects payloads that are not JSON", () => {
+    for (const bytes of [new TextEncoder().encode("<html>"), new Uint8Array(0)]) {
+      expect(() => parseGenome(bytes)).toThrowError(/Could not decode Moonvy genome JSON/);
+    }
+  });
+});
+
+describe("genome download limits", () => {
+  it("rejects genomes larger than maxGenomeBytes", async () => {
+    const { fetch } = moonvyFetch({ [GENOME_URL]: () => jsonResponse({ pad: "x".repeat(64) }) });
+    const base = deps(fetch);
+    const client = createMoonvyClient({ ...base, config: { ...base.config, maxGenomeBytes: 32 } });
+    await expect(client.getDesignData(FILE_URL)).rejects.toMatchObject({ code: "LIMIT_EXCEEDED" });
+  });
+});
+
+describe("listProjectNodes", () => {
+  const item = (id: string, type: string, parentId: string | null, name = id) => ({
+    id,
+    type,
+    name,
+    parentId,
+    updatedAt: 1_700_000_000,
+  });
+
+  /** 根目录返回两页，子目录返回一页。 */
+  const pagedFetch = () =>
+    createFakeFetch((request) => {
+      const body = request.body as { id?: string; pageIndex: number };
+      if (body.id === "dir") {
+        return jsonResponse({
+          list: body.pageIndex === 0 ? [item("file-1", "file", "dir", "登录页")] : [],
+        });
+      }
+      if (body.pageIndex === 0) {
+        return jsonResponse({
+          data: { list: [item("dir", "dir", null, "文件夹")], hasNext: true, pageSize: 1 },
+        });
+      }
+      return jsonResponse({ data: { list: [item("file-0", "file", null)], hasNext: false } });
+    });
+
+  it("walks pagination and nested folders breadth-first", async () => {
+    const { fetch, requests } = pagedFetch();
+    const listing = await createMoonvyClient(deps(fetch)).listProjectNodes(
+      "https://moonvy.com/project/p",
+    );
+
+    expect(listing.nodes.map((node) => node.id)).toEqual(["dir", "file-0", "file-1"]);
+    expect(listing).toMatchObject({ truncated: false, apiPages: 4 });
+    expect(listing.nodes[0]).toMatchObject({
+      name: "文件夹",
+      type: "dir",
+      parentId: null,
+      projectId: "p",
+      url: "https://moonvy.com/project/p/dir",
+      updatedAt: "2023-11-14T22:13:20.000Z",
+    });
+    expect(listing.nodes[2]?.url).toBe("https://moonvy.com/project/p/dir/file-1");
+    expect(requests.map((r) => (r.body as { pageIndex: number }).pageIndex)).toEqual([0, 1, 0, 1]);
+  });
+
+  it("stops at the limit and reports truncation", async () => {
+    const { fetch } = pagedFetch();
+    const listing = await createMoonvyClient(deps(fetch)).listProjectNodes(
+      "https://moonvy.com/project/p",
+      {
+        limit: 2,
+      },
+    );
+    expect(listing.nodes).toHaveLength(2);
+    expect(listing.truncated).toBe(true);
+  });
+
+  it("stops after maxApiPages", async () => {
+    const { fetch, requests } = createFakeFetch(() =>
+      jsonResponse({ list: [item(`f-${requests.length}`, "file", null)] }),
+    );
+    const listing = await createMoonvyClient(deps(fetch)).listProjectNodes(
+      "https://moonvy.com/project/p",
+      {
+        maxApiPages: 3,
+        limit: 100,
+      },
+    );
+    expect(listing.apiPages).toBe(3);
+    expect(listing.truncated).toBe(true);
+    expect(listing.nodes).toHaveLength(3);
+  });
+
+  it("skips items without an identifier", async () => {
+    const { fetch } = createFakeFetch(() =>
+      jsonResponse({ list: [{ name: "anonymous" }, item("a", "file", null)] }),
+    );
+    const listing = await createMoonvyClient(deps(fetch)).listProjectNodes(
+      "https://moonvy.com/project/p",
+    );
+    expect(listing.nodes.map((node) => node.id)).toEqual(["a"]);
+  });
+});

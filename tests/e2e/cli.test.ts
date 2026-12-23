@@ -1,0 +1,99 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { describe, expect, it } from "vitest";
+
+import pkg from "../../package.json";
+
+/** 构建产物中的 CLI 入口。 */
+const BIN = join(process.cwd(), "dist", "index.js");
+
+const run = (args: string[], cwd = process.cwd()) =>
+  new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
+    const child = spawn(process.execPath, [BIN, ...args], {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+    child.on("error", reject);
+    child.on("close", (code) => resolve({ code: code ?? -1, stdout, stderr }));
+  });
+
+describe("CLI (dist/index.js)", () => {
+  it("prints the version and help without starting a server", async () => {
+    const version = await run(["--version"]);
+    expect(version.stdout.trim()).toBe(pkg.version);
+
+    const help = await run(["--help"]);
+    expect(help.stdout).toContain("moonvy-mcp-final");
+    expect(help.stdout).toContain("MOONVY_TOKEN");
+    expect(help.stderr).toBe("");
+  });
+
+  it("serves the stdio protocol and reads configuration from an explicit env file", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mcp-server-moonvy-e2e-"));
+
+    try {
+      await writeFile(join(dir, ".env"), "MOONVY_TOKEN=env-file-token\n");
+
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [BIN],
+        cwd: dir,
+        env: { ...process.env, MOONVY_ENV_FILE: join(dir, ".env") },
+      });
+      const client = new Client({ name: "e2e", version: "0.0.0" });
+      await client.connect(transport);
+
+      const { tools } = await client.listTools();
+      expect(tools).toHaveLength(15);
+
+      const parsed = await client.callTool({
+        name: "moonvy_parse_url",
+        arguments: { url: "https://moonvy.com/project/p/d/f" },
+      });
+      expect(parsed.isError).toBeUndefined();
+      expect(JSON.parse(String((parsed.content as { text: string }[])[0]?.text))).toMatchObject({
+        projectId: "p",
+        fileId: "f",
+      });
+      await client.close();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("warns on stderr when the token is missing and stays usable", async () => {
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [BIN],
+      cwd: tmpdir(),
+      env: { PATH: process.env.PATH ?? "" },
+      stderr: "pipe",
+    });
+    const client = new Client({ name: "e2e", version: "0.0.0" });
+    const stderr: string[] = [];
+    transport.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk.toString()));
+    await client.connect(transport);
+
+    const parsed = await client.callTool({
+      name: "moonvy_parse_url",
+      arguments: { url: "https://moonvy.com/project/p/d/f" },
+    });
+    expect(parsed.isError).toBeUndefined();
+    const denied = await client.callTool({
+      name: "moonvy_get_design",
+      arguments: { url: "https://moonvy.com/project/p/d/f" },
+    });
+    expect(denied.isError).toBe(true);
+    await client.close();
+    expect(stderr.join("")).toContain("MOONVY_TOKEN is not set");
+  });
+});
