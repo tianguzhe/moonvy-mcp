@@ -24,9 +24,18 @@ export type ServerDependencies = MoonvyClientDependencies;
 /** 创建工具处理器共用的依赖。 */
 const createToolContext = (deps: ServerDependencies): ToolContext => {
   const client = createMoonvyClient(deps);
+  // `getDesignData` 返回的 genome 会在客户端缓存中复用。按 genome 对象复用
+  // reader，避免连续调用多个设计工具时重复建立节点索引。
+  const readers = new WeakMap<object, ReturnType<typeof createGenomeReader>>();
   return {
     client,
-    createReader: (genome) => createGenomeReader(genome, deps.config),
+    createReader: (genome) => {
+      const cached = readers.get(genome);
+      if (cached) return cached;
+      const reader = createGenomeReader(genome, deps.config);
+      readers.set(genome, reader);
+      return reader;
+    },
     fetchImpl: deps.fetchImpl,
   };
 };

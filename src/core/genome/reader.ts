@@ -142,6 +142,23 @@ export interface GenomeReader {
 export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): GenomeReader => {
   const pages = getGenomePages(genome);
 
+  // 派生结果只依赖 genome 和调用参数。在同一个设计稿上连续调用 UI spec、
+  // layer tree、token 等工具时复用结果，避免重复遍历和样式解析。
+  const flattenCache = new Map<string, FlatLayerIndex>();
+  const treeCache = new Map<string, LayerTree>();
+  let tokensCache: DesignTokens | undefined;
+  const DERIVED_CACHE_LIMIT = 8;
+  const remember = <T>(cache: Map<string, T>, key: string, value: T): T => {
+    cache.delete(key);
+    cache.set(key, value);
+    while (cache.size > DERIVED_CACHE_LIMIT) {
+      const oldest = cache.keys().next();
+      if (oldest.done) break;
+      cache.delete(oldest.value);
+    }
+    return value;
+  };
+
   // 预先建立节点索引，避免每次取样式都从根节点重复遍历整棵树。
   const pageByNode = new WeakMap<GenomeNode, GenomeNode>();
   const exactById = new Map<string, FoundNode>();
@@ -188,7 +205,7 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
   const extractNodeStyleFor = (node: GenomeNode, parent: GenomeNode | null = null): NodeStyle =>
     extractNodeStyle(asRecord(genome), node, parent, unitsFor(node));
 
-  const flatten = (options: TraversalOptions = {}): FlatLayerIndex => {
+  const computeFlatten = (options: TraversalOptions = {}): FlatLayerIndex => {
     const maxNodes = bounded(
       options.maxNodes,
       TRAVERSAL_LIMITS.defaultMaxNodes,
@@ -221,7 +238,7 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
     return { nodes: rows, truncated: hasMore, maxNodes };
   };
 
-  const buildTree = (options: TreeOptions = {}): LayerTree => {
+  const computeBuildTree = (options: TreeOptions = {}): LayerTree => {
     const maxDepth = bounded(
       options.maxDepth,
       TRAVERSAL_LIMITS.defaultMaxDepth,
@@ -281,7 +298,7 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
     return { tree, nodeCount: count, truncated, maxDepth, maxNodes };
   };
 
-  const extractTokens = (): DesignTokens => {
+  const computeExtractTokens = (): DesignTokens => {
     const colors: string[] = [];
     const gradients: string[] = [];
     const fontFamilies: string[] = [];
@@ -360,6 +377,53 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
       spacing: uniqueSortedNumbers(spacing),
       shadows: uniqueByKey(shadows, (effect) => JSON.stringify(effect)),
     };
+  };
+
+  const flatten = (options: TraversalOptions = {}): FlatLayerIndex => {
+    const maxNodes = bounded(
+      options.maxNodes,
+      TRAVERSAL_LIMITS.defaultMaxNodes,
+      1,
+      TRAVERSAL_LIMITS.hardMaxNodes,
+    );
+    const includeHidden = options.includeHidden === true;
+    const frameId = options.frameId ?? null;
+    const key = `${frameId ?? ""}|${maxNodes}|${includeHidden ? 1 : 0}`;
+    const cached = flattenCache.get(key);
+    if (cached) return cached;
+    return remember(flattenCache, key, computeFlatten({ frameId, maxNodes, includeHidden }));
+  };
+
+  const buildTree = (options: TreeOptions = {}): LayerTree => {
+    const maxDepth = bounded(
+      options.maxDepth,
+      TRAVERSAL_LIMITS.defaultMaxDepth,
+      0,
+      TRAVERSAL_LIMITS.hardMaxDepth,
+    );
+    const maxNodes = bounded(
+      options.maxNodes,
+      TRAVERSAL_LIMITS.defaultMaxNodes,
+      1,
+      TRAVERSAL_LIMITS.hardMaxNodes,
+    );
+    const withStyle = options.withStyle !== false;
+    const includeHidden = options.includeHidden === true;
+    const frameId = options.frameId ?? null;
+    const key = `${frameId ?? ""}|${maxDepth}|${maxNodes}|${withStyle ? 1 : 0}|${includeHidden ? 1 : 0}`;
+    const cached = treeCache.get(key);
+    if (cached) return cached;
+    return remember(
+      treeCache,
+      key,
+      computeBuildTree({ frameId, maxDepth, maxNodes, withStyle, includeHidden }),
+    );
+  };
+
+  const extractTokens = (): DesignTokens => {
+    if (tokensCache) return tokensCache;
+    tokensCache = computeExtractTokens();
+    return tokensCache;
   };
 
   const extractDesignMeta = (nodeMeta: JsonObject = {}): DesignMeta => {

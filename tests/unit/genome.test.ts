@@ -76,6 +76,17 @@ describe("colorToCss", () => {
 });
 
 describe("extractNodeStyle", () => {
+  it("memoizes derived traversal results for identical options", () => {
+    const designReader = reader(sampleGenome);
+
+    expect(designReader.flatten()).toBe(designReader.flatten());
+    expect(designReader.buildTree({ maxDepth: 3, maxNodes: 20 })).toBe(
+      designReader.buildTree({ maxDepth: 3, maxNodes: 20 }),
+    );
+    expect(designReader.extractTokens()).toBe(designReader.extractTokens());
+    expect(designReader.flatten({ maxNodes: 2 })).not.toBe(designReader.flatten());
+  });
+
   it("includes parent-relative metrics and CSS", () => {
     const found = reader(sampleGenome).findNode("1:4");
     expect(found).not.toBeNull();
