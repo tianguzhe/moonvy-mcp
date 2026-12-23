@@ -1,0 +1,2 @@
+# Windows 检出时保持 LF，否则格式检查会失败
+* text=auto eol=lf
