@@ -128,6 +128,33 @@ describe("stroke alignment", () => {
     expect(compact?.textStroke).toBe("5px solid #ff0000 outside");
   });
 
+  it("reports a gradient text outline that CSS cannot put on the glyphs", () => {
+    const gradient = {
+      type: "gradient",
+      gradient: {
+        type: "linear",
+        angle: 90,
+        stops: [
+          { ...RED, position: 0 },
+          { ...GREEN, position: 1 },
+        ],
+      },
+    };
+    const text = (fill: object) => ({
+      id: "t",
+      type: "text",
+      textbox: { text: "Gift", segments: [{ fontSize: 80, fills: [fill] }] },
+      strokes: [{ w: 6, align: "outside", fills: [gradient] }],
+    });
+    // 描边不能写进样式，但必须暴露，否则实现方不知道它存在。
+    for (const fill of [GREEN, gradient]) {
+      const node = text(fill);
+      expect(cssOf(node)).not.toHaveProperty("WebkitTextStroke");
+      const [compact] = compactTree(readerOf([node]).buildTree({ nodeId: "t" })).tree;
+      expect(compact?.textStroke).toMatch(/^6px solid linear-gradient\(.*\) outside$/);
+    }
+  });
+
   it("draws straight lines as a fill, so they keep their thickness", () => {
     const line = (w: number, h: number) =>
       cssOf({

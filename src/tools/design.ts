@@ -55,7 +55,7 @@ const maxDepthSchema = z
 
 /** 仅适用于 CSS 输出的说明。 */
 const WEB_NOTES = [
-  "textStroke is the outline of gradient text, which cannot share an element with the gradient: repeat the text in a ::before placed behind it, with a solid color and -webkit-text-stroke (double the width when outside).",
+  "textStroke is a text outline missing from css because the text or the outline is a gradient: repeat the text in a ::before placed behind it with -webkit-text-stroke (double the width when outside). Use the color for a solid outline; for a gradient one, make the stroke and text transparent, clip the gradient background to text, and add padding of the outline width with an equal negative offset, or the outline is cut off at the box.",
   "In compact output every node except the artboard is position: absolute inside its parent (left/top are parent-relative). Where layout is present, build that container with flex instead.",
   "In compact output a node's final CSS is sharedStyles[styleRef] merged with its own css.",
   "Layout numbers use source px; `units` describes the CSS length conversion. Mobile artboards default to rpx, e.g. a 375px artboard maps onto 750rpx (1px = 2rpx).",
@@ -96,7 +96,7 @@ const COMMON_NOTES = [
   "unverifiedDecoration marks a text decoration that Sketch designs often report wrongly: it may be a strikethrough (such as an old price) or not exist at all. Draw nothing unless moonvy_get_screenshot shows it.",
   "maskImage marks a mask painted by a picture without a source, also listed in missingImages. The clipping outline may be the picture's transparency, which is not in the data: check the screenshot. Unless the clipped layers visibly fill the mask's bounds, leave them out as a gap instead of drawing them as full rectangles.",
   "irregularShape marks a path whose outline is not a rectangle and is not in the data, whatever its layer name says. Its fill, border and effects are withheld on purpose; it is also listed in missingImages with kind shape. If it is a mask, the clipping outline is unknown too.",
-  "outlineUnverified marks a path whose outline is not in the data: it may be a plain rectangle or any other shape, such as a star. Check the screenshot before drawing it. If it is not a rectangle, do not draw it: leave a gap and report its ID with moonvy_record_missing_images (nodeIds).",
+  "outlineUnverified marks a path whose outline is not in the data: it may be a plain rectangle or any other shape, such as a star. Check the screenshot before drawing it. A layer named Oval, Ellipse or 椭圆形 that the screenshot shows as a plain oval is border-radius 50%. If it is not a rectangle, do not draw it: leave a gap and report its ID with moonvy_record_missing_images (nodeIds).",
   "stroke appears when CSS border or outline cannot reproduce the stroke. dash is the real pattern (alternating dash and gap lengths) and cap the line ending: CSS dashed uses its own pattern, so draw an SVG stroke with exactly these values. line: true means the layer is a single straight line along the longer side of its box, not an outlined box.",
   "Paths have no geometry: layers without hasSlice named like Path, Shape, Combined Shape, Fill 1, Stroke 1, Oval, 路径, 形状 or 椭圆形 only carry a bounding box with fill or border. Never draw them as rectangles; treat them as missing images. A plain oval is border-radius 50%.",
 ] as const;

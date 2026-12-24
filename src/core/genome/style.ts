@@ -471,12 +471,15 @@ const isShapeOnly = (genome: Genome, node: GenomeNode): boolean =>
 /**
  * Figma 的 `vector` 是任意路径，圆角为 0 时星形、火焰与矩形的数据完全相同，只能提示对照截图。
  * 有圆角的多为真矩形；细到 2px 以内时轮廓无关紧要。Sketch 的矩形也标为 `vector`，不适用。
+ * Figma 的椭圆连 `subType` 都没有，与直角矩形只差图层名；名称可能被改过，因此只提示、不推断圆角。
  */
+const ELLIPSE_NAME_RE = /椭圆|\b(oval|ellipse)\b/i;
+
 const isOutlineUnverified = (genome: Genome, node: GenomeNode): boolean => {
   const { width, height } = getRect(node);
   return (
     asRecord(genome.meta).from === "figma" &&
-    node.subType === "vector" &&
+    (node.subType === "vector" || ELLIPSE_NAME_RE.test(String(node.name))) &&
     node.borderRadius === 0 &&
     Object.keys(asRecord(node.slices)).length === 0 &&
     Math.min(width, height) > 2
@@ -619,6 +622,7 @@ const strokeToCss = (
 /**
  * 文字描边沿字形绘制。CSS 描边以轮廓居中，外侧描边需加倍宽度并垫在填充之下。
  * 渐变文字的填充来自背景，描边会把它盖住，此时不输出，由 `textStroke` 提示另行叠加。
+ * `-webkit-text-stroke` 不接受渐变，渐变描边同样由 `textStroke` 提示。
  */
 const textStrokeToCss = (border: BorderStyle, text: TypographyStyle, units: DesignUnits) => {
   const { css, color, cssWidth, position } = border;

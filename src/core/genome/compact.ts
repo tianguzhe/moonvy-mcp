@@ -65,7 +65,7 @@ export interface CompactNode {
   styleNames?: { fill?: string; text?: string; layer?: string; variable?: string };
   /** 设计数据标注但不可信的文字装饰，需对照截图确认。 */
   unverifiedDecoration?: string;
-  /** 仅 web：渐变文字的描边，无法与渐变写在同一个元素上。 */
+  /** 仅 web：无法写进 `css` 的文字描边：文字填充或描边本身是渐变。 */
   textStroke?: string;
   /** 仅在子图层明确构成行或列时返回。 */
   layout?: CompactLayout;
@@ -245,8 +245,16 @@ export const compactTree = ({ tree, ...summary }: LayerTree): CompactTree => {
       output.unverifiedDecoration = textDecoration;
     }
     const [stroke] = style.borders;
-    if (!isNative(style) && stroke?.css && style.typography?.color?.includes("gradient(")) {
-      output.textStroke = `${stroke.css} ${stroke.position ?? "center"}`;
+    // Any outline styleToCss had to drop must surface here: `stroke.css` is null for gradients.
+    if (
+      !isNative(style) &&
+      style.typography &&
+      stroke?.color &&
+      stroke.cssWidth &&
+      !style.css.WebkitTextStroke
+    ) {
+      const { cssWidth, cssUnit, color, position } = stroke;
+      output.textStroke = `${cssWidth}${cssUnit} ${stroke.style ?? "solid"} ${color} ${position ?? "center"}`;
     }
     const images = style.fills.filter((fill) => fill.startsWith("image:"));
     if (images.length > 0) output.images = images;

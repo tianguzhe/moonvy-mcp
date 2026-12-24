@@ -160,6 +160,22 @@ describe("paths that look like rectangles in the data", () => {
     }
   });
 
+  // An ellipse has no subType and radius 0, so only its default name tells it from a rectangle.
+  it("doubts layers named as ellipses, which are stored like plain rectangles", () => {
+    const names = ["椭圆形", "椭圆形备份 4", "Oval 1 copy", "Ellipse 12"];
+    const { byId, cssOf } = read([
+      ...names.map((name) => box(name, { borderRadius: 0 })),
+      box("Removal", { borderRadius: 0 }),
+      box("Oval rounded", { borderRadius: 50 }),
+    ]);
+    for (const name of names) {
+      expect(byId.get(name)?.outlineUnverified).toBe(true);
+      expect(cssOf(name)).not.toHaveProperty("borderRadius");
+    }
+    expect(byId.get("Removal")).not.toHaveProperty("outlineUnverified");
+    expect(byId.get("Oval rounded")).not.toHaveProperty("outlineUnverified");
+  });
+
   it("does not doubt Sketch rectangles, which are always vectors", () => {
     const { byId } = read([box("rect", vector)], "sketch");
     expect(byId.get("rect")).not.toHaveProperty("outlineUnverified");
