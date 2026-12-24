@@ -2,7 +2,7 @@
   "mcpServers": {
     "moonvy": {
       "command": "npx",
-      "args": ["-y", "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.1.0"],
+      "args": ["-y", "--allow-git=root", "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.1.0"],
       "env": {
         "MOONVY_TOKEN": "<your-token>"
       }
