@@ -6,15 +6,15 @@
 
 ## 快速开始
 
-需要 Git，以及 Node.js ≥ 20.19 或 Bun ≥ 1.5 其中一个。不用下载代码，下面的配置会直接从 GitHub 运行；升级时改掉 `#v2.0.0` 即可。
+需要 Git，以及 Node.js ≥ 20.19 或 Bun ≥ 1.5 其中一个。不用下载代码，下面的配置会直接从 GitHub 运行；升级时改掉 `#v2.1.0` 即可。
 
 第一次运行要下载依赖，可能要一分钟，请先在终端执行一次，再打开 AI 客户端：
 
 ```bash
-npx -y "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.0.0" --version
+npx -y "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.1.0" --version
 ```
 
-用 Bun 的话，把配置里的 `command` 换成 `bunx`，`args` 换成 `["moonvy-mcp-final@git+https://github.com/tianguzhe/moonvy-mcp.git#v2.0.0"]`。
+用 Bun 的话，把配置里的 `command` 换成 `bunx`，`args` 换成 `["moonvy-mcp-final@git+https://github.com/tianguzhe/moonvy-mcp.git#v2.1.0"]`。
 
 登录月维打开任意设计稿，在浏览器控制台执行并复制 token：
 
@@ -27,7 +27,7 @@ token 等同账号凭据，只放本机 MCP 配置的 env，不要提交到 Git�
 Claude Code：
 
 ```bash
-claude mcp add -s project moonvy --env MOONVY_TOKEN=<your-token> -- npx -y "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.0.0"
+claude mcp add -s project moonvy --env MOONVY_TOKEN=<your-token> -- npx -y "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.1.0"
 ```
 
 Cursor / Claude Desktop / Cherry Studio（`mcpServers` JSON）：
@@ -37,7 +37,7 @@ Cursor / Claude Desktop / Cherry Studio（`mcpServers` JSON）：
   "mcpServers": {
     "moonvy": {
       "command": "npx",
-      "args": ["-y", "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.0.0"],
+      "args": ["-y", "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.1.0"],
       "env": {
         "MOONVY_TOKEN": "<your-token>",
         "MOONVY_CLIENT_ID": "<window-client-id>"
@@ -52,7 +52,7 @@ Codex（`~/.codex/config.toml`）：
 ```toml
 [mcp_servers.moonvy]
 command = "npx"
-args = ["-y", "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.0.0"]
+args = ["-y", "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.1.0"]
 env = { MOONVY_TOKEN = "<your-token>", MOONVY_CLIENT_ID = "<window-client-id>" }
 startup_timeout_sec = 120
 tool_timeout_sec = 180
@@ -148,7 +148,7 @@ tool_timeout_sec = 180
 不用 AI 时，也可以运行命令：
 
 ```bash
-MOONVY_TOKEN=<your-token> npx -y "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.0.0" review <月维目录或设计稿链接> 走查.html
+MOONVY_TOKEN=<your-token> npx -y "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.1.0" review <月维目录或设计稿链接> 走查.html
 ```
 
 UI 双击即可打开，不用安装，也不需要 token。所有设计稿铺在一块可拖动、缩放的画布上，点“开始走查”会逐处定位问题，标记“已改好”或“不用改”后自动到下一处，最后可以复制处理结果发给开发（标记只保存在当前浏览器）。同一个图标出现在多处时合为一个问题，只需处理一次；画面不完全一致的仍分开列出。图片和形状按名称和尺寸合并，每一处都会列出，可逐个点开核对。颜色含义：红色必须修改（图标没有标切图、切图被裁掉或无法导出），蓝色需要确认（没标切图的图片、轮廓不明确的形状），并汇总用到的字体。像封面、视频画面或页面底图的图片多由后端下发，单独列为“一般不用处理”，不计入待确认；这是按图层名和尺寸推测的，固定图片请起能看出用途的名字，如“默认头像”。一次最多检查 200 个设计稿。

@@ -1,6 +1,6 @@
 # Changelog
 
-## 未发布
+## 2.1.0 - 2026-12-24
 
 - **行为变更**：`moonvy_parse_url`、`moonvy_cache_stats`、`moonvy_clear_cache` 仅在 `MOONVY_DEBUG=1` 时提供
 - **返回结构变更**：`moonvy_get_screenshot` 和 `moonvy_get_design` 把长页面拆成多张图片（此前 750×6000 的页面只有 128px 宽，看不清文字），用 `fromSegment` 取其余分段；过短的尾段并入上一段
