@@ -879,6 +879,66 @@ describe("asset tools over MCP", () => {
     await client.close();
   });
 
+  it("lets the AI judge unclear layers from pictures before the final report", async () => {
+    const page = Buffer.from((await pngDataUrl(200, 400, "#ffffff")).split(",")[1] ?? "", "base64");
+    const client = await connect((request) => {
+      if (request.url === "https://fs.moonvy.com/page.png") {
+        return new Response(page, { headers: { "content-type": "image/png" } });
+      }
+      if (request.url !== GENOME_URL) return undefined;
+      const tag = (id: string, w: number) => ({
+        id,
+        name: "矩形",
+        type: "layer",
+        subType: "vector",
+        borderRadius: 0,
+        rect: { x: 20, y: 100, w, h: 42 },
+        fills: [{ type: "color", color: { r: 255, g: 77, b: 181 } }],
+      });
+      return jsonResponse({
+        meta: { from: "sketch" },
+        images: { page: { url: "https://fs.moonvy.com/page.png" } },
+        pages: [
+          {
+            id: "page",
+            name: "登录页",
+            type: "artboard",
+            isFrame: true,
+            rect: { x: 0, y: 0, w: 200, h: 400 },
+            snapshot: "page",
+            children: [tag("bent", 88), tag("plain", 120)],
+          },
+        ],
+      });
+    });
+    const outputDir = await mkdtemp(join(tmpdir(), "moonvy-checks-"));
+    const review = (extra: object = {}) =>
+      client.callTool({
+        name: "moonvy_review_designs",
+        arguments: { url: FILE_URL, outputDir, ...extra },
+      });
+    const first = await review();
+    const { checks, confirm } = payload<{ confirm: number; checks: { id: string }[] }>(first);
+    expect(confirm).toBe(2);
+    expect(checks).toMatchObject([{ number: 1 }, { number: 2 }]);
+    expect(first.content).toMatchObject([{ type: "text" }, { type: "image" }]);
+
+    const verdicts = [
+      { id: checks[0]?.id, result: "fix", reason: "左下角是弯角" },
+      { id: checks[1]?.id, result: "ignore", reason: "普通矩形" },
+      { id: "gone", result: "ignore", reason: "已不存在" },
+    ];
+    const second = await review({ verdicts });
+    expect(second.content).toHaveLength(1);
+    const final = payload<{ report: string }>(second);
+    expect(final).toMatchObject({ must: 1, confirm: 0, unlikely: 1, unknownVerdicts: ["gone"] });
+    expect(final).not.toHaveProperty("checks");
+    expect(await readFile(final.report, "utf8")).toContain("AI 判断：左下角是弯角");
+
+    await rm(outputDir, { recursive: true, force: true });
+    await client.close();
+  });
+
   it("lists, exports and downloads assets", async () => {
     const client = await connectWithSlice(await pngDataUrl(8, 8), await pngDataUrl(16, 16));
 

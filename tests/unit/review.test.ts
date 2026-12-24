@@ -256,6 +256,8 @@ describe("reviewUrl", () => {
         slice: 0,
         dynamic: 0,
         problems: [expect.objectContaining({ level: "confirm", designs: ["短剧 / 书架"] })],
+        reviews: expect.any(Array),
+        unknownVerdicts: [],
       });
       const html = await readFile(output, "utf8");
       expect(html).not.toContain("<img src=x");

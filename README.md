@@ -129,7 +129,7 @@ tool_timeout_sec = 180
 
 设计稿从 Sketch 上传到月维后，检查整个目录并生成一个 HTML 文件发给 UI。
 
-在 Codex、Claude Code 等已配置本 MCP 的客户端里，直接说“走查这个目录”并贴上月维链接，AI 会调用 `moonvy_review_designs`，给出报告路径和问题摘要。UI 重新上传后说“再走查一次”即可复查，每次都读取最新稿并生成新文件。大目录可能要一两分钟，Codex 请保留上文的 `tool_timeout_sec = 180`。
+在 Codex、Claude Code 等已配置本 MCP 的客户端里，直接说“走查这个目录”并贴上月维链接，AI 会调用 `moonvy_review_designs`，给出报告路径和问题摘要。需要确认的图片和形状会先截图交给 AI 逐项判断，再生成最终报告；AI 判为不用处理的仍列在报告里并附理由，图标漏标和切图问题不能被 AI 取消。命令行运行 `review` 时没有这一步。UI 重新上传后说“再走查一次”即可复查，每次都读取最新稿并生成新文件。大目录可能要一两分钟，Codex 请保留上文的 `tool_timeout_sec = 180`。
 
 不用 AI 时，也可以运行命令：
 

@@ -29,14 +29,29 @@ export const KINDS = {
   },
 } as const;
 
-const KIND_ORDER = Object.keys(KINDS) as ReviewKind[];
+/** AI 判为不用处理的仍然列出，判错时 UI 还能看到。 */
+const IGNORED = {
+  title: "AI 看图后判断不用处理",
+  action: "判断可能有误，请抽查。如果需要切图，请标为切图后重新上传。",
+} as const;
+
 /** 字体出现在多少个以内的设计稿时列出稿名，便于核对误用。 */
 const MAX_NAMED_DESIGNS = 5;
 /** 有问题的设计稿不多时放大显示；太多时放大就失去了重点。 */
 const MAX_FEATURED = 8;
 
-export const kindClass = (kind: ReviewKind): "must" | "ask" | "guess" =>
+const kindClass = (kind: ReviewKind): "must" | "ask" | "guess" =>
   kind === "icon" || kind === "slice" ? "must" : kind === "dynamic" ? "guess" : "ask";
+
+/** AI 可以把待确认的判为要改或不用处理，但不能取消由数据确定的问题。 */
+export const classOf = ({
+  kind,
+  verdict,
+}: Pick<ReviewItem, "kind" | "verdict">): "must" | "ask" | "guess" => {
+  const initial = kindClass(kind);
+  if (initial !== "ask" || !verdict || verdict.result === "ask") return initial;
+  return verdict.result === "fix" ? "must" : "guess";
+};
 
 /** 各类问题的数量；重复的只算一个。 */
 export const countKinds = (designs: readonly DesignReview[]): Record<ReviewKind, number> => {
@@ -72,7 +87,7 @@ h1,h2,h3,p,ul{margin:0}ul{padding:0;list-style:none}h1,h2,h3{font-weight:600}
 a{color:inherit;text-decoration:none}button,input{font:inherit;color:inherit}button{border:0;background:none;padding:0;cursor:pointer}
 [hidden]{display:none!important}
 :focus-visible{outline:2px solid #fff;outline-offset:2px}
-.soft{color:var(--soft);font-size:13px}.must{color:var(--must)}.ask{color:var(--ask)}.guess{color:var(--guess)}
+.soft{color:var(--soft);font-size:13px}.must{color:var(--must)}.ask{color:var(--ask)}.guess{color:var(--guess)}.why{display:block}
 
 .stage{position:fixed;inset:0;overflow:clip;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
 .stage.drag{cursor:grabbing}.stage.drag *{cursor:inherit}
@@ -398,6 +413,9 @@ const titleOf = ({ folder, name }: DesignReview): string =>
 const detailOf = ({ detail, count }: ReviewItem): string =>
   `${escapeHtml(detail)}${count > 1 ? `，共 ${count} 处` : ""}`;
 
+const verdictOf = ({ verdict }: ReviewItem): string =>
+  verdict ? `<span class="soft why">AI 判断：${escapeHtml(verdict.reason)}</span>` : "";
+
 interface Place {
   /** 网址中的位置，如 `d2-1`。 */
   at: string;
@@ -424,8 +442,8 @@ const dimPath = (boxes: readonly ReviewBox[]): string => {
 
 const renderMarks = (design: DesignReview, index: number, page: number, tasks: TaskIndex): string =>
   design.items
-    .map(({ kind, boxes }, item) => {
-      const here = boxes.filter((box) => box.page === page);
+    .map((entry, item) => {
+      const here = entry.boxes.filter((box) => box.page === page);
       if (here.length === 0) return "";
       const at = `d${index}-${item + 1}`;
       const task = tasks.get(at);
@@ -442,7 +460,7 @@ const renderMarks = (design: DesignReview, index: number, page: number, tasks: T
             : ' tabindex="-1" aria-hidden="true"';
         return `<a class="spot" href="#${at}"${label} style="left:${left.toFixed(2)}%;top:${top.toFixed(2)}%;width:${width.toFixed(2)}%;height:${height.toFixed(2)}%">${pin}</a>`;
       });
-      return `<div class="mark ${kindClass(kind)}" data-for="${at}"${task ? ` data-task="${task.places[0].at}"` : ""}><svg viewBox="0 0 100 100" preserveAspectRatio="none" fill-rule="evenodd" aria-hidden="true"><path d="${dimPath(here)}"/></svg>${spots.join("")}</div>`;
+      return `<div class="mark ${classOf(entry)}" data-for="${at}"${task ? ` data-task="${task.places[0].at}"` : ""}><svg viewBox="0 0 100 100" preserveAspectRatio="none" fill-rule="evenodd" aria-hidden="true"><path d="${dimPath(here)}"/></svg>${spots.join("")}</div>`;
     })
     .join("");
 
@@ -496,17 +514,21 @@ const renderPanel = (design: DesignReview, index: number, tasks: TaskIndex): str
         : "";
     const place = hint ? `<p class="soft">${hint}</p>` : "";
     return [
-      `<section class="task" data-at="${at}" data-for="${at}" data-task="${task.places[0].at}"><a href="#${at}"><span class="${kindClass(item.kind)}">${title}</span><span class="soft">${escapeHtml(item.name)}，${detailOf(item)}</span></a><div class="more">${picture}${place}<p>${action}</p>${renderPlaces(task, at)}<button class="copy" data-copy="${escapeHtml(item.name)}">复制图层名</button><div class="acts"><button data-answer="fixed" aria-pressed="false">已改好</button><button data-answer="skip" aria-pressed="false">不用改</button></div></div></section>`,
+      `<section class="task" data-at="${at}" data-for="${at}" data-task="${task.places[0].at}"><a href="#${at}"><span class="${classOf(item)}">${title}</span><span class="soft">${escapeHtml(item.name)}，${detailOf(item)}</span></a><div class="more">${picture}${place}${verdictOf(item)}<p>${action}</p>${renderPlaces(task, at)}<button class="copy" data-copy="${escapeHtml(item.name)}">复制图层名</button><div class="acts"><button data-answer="fixed" aria-pressed="false">已改好</button><button data-answer="skip" aria-pressed="false">不用改</button></div></div></section>`,
     ];
   });
-  const others = KIND_ORDER.flatMap((kind) => {
-    const rows = entries.filter(({ item }) => item.kind === kind);
-    if (kindClass(kind) !== "guess" || rows.length === 0) return [];
+  const isDynamic = ({ item }: { item: ReviewItem }): boolean => item.kind === "dynamic";
+  const guesses = entries.filter(({ item }) => classOf(item) === "guess");
+  const groups = [
+    { ...IGNORED, rows: guesses.filter((entry) => !isDynamic(entry)) },
+    { ...KINDS.dynamic, rows: guesses.filter(isDynamic) },
+  ];
+  const others = groups.flatMap(({ title, action, rows }) => {
+    if (rows.length === 0) return [];
     const list = rows.map(
       ({ item, at }) =>
-        `<li><a class="row" href="#${at}" data-at="${at}"><span class="shot">${item.closeup ? `<img src="${item.closeup}" alt="">` : ""}</span><span>${escapeHtml(item.name)}<span class="soft">${detailOf(item)}</span></span></a></li>`,
+        `<li><a class="row" href="#${at}" data-at="${at}"><span class="shot">${item.closeup ? `<img src="${item.closeup}" alt="">` : ""}</span><span>${escapeHtml(item.name)}<span class="soft">${detailOf(item)}</span>${verdictOf(item)}</span></a></li>`,
     );
-    const { title, action } = KINDS[kind];
     return [
       `<div class="others"><h3>${title}（${rows.length}）</h3><p class="soft">${action}</p><ul>${list.join("")}</ul></div>`,
     ];
@@ -545,12 +567,9 @@ export const renderReview = (
   designs: readonly DesignReview[],
   { truncated }: { truncated: boolean },
 ): string => {
-  const counts = countKinds(designs);
-  const must = counts.icon + counts.slice;
-  const ask = counts.picture + counts.outline;
   /** 要改的在前，其次要确认的，没查成的紧随其后，不能混在没问题的里面。 */
   const rank = (design: DesignReview): number => {
-    const classes = new Set(design.items.map(({ kind }) => kindClass(kind)));
+    const classes = new Set(design.items.map(classOf));
     if (classes.has("must")) return 0;
     if (classes.has("ask")) return 1;
     return design.error || design.truncated ? 2 : 3;
@@ -562,10 +581,8 @@ export const renderReview = (
     .flatMap(({ design, index }) =>
       design.items.map((item, number): Place => ({ at: `d${index}-${number + 1}`, design, item })),
     )
-    .filter(({ item }) => kindClass(item.kind) !== "guess")
-    .toSorted(
-      (a, b) => Number(kindClass(a.item.kind) === "ask") - Number(kindClass(b.item.kind) === "ask"),
-    );
+    .filter(({ item }) => classOf(item) !== "guess")
+    .toSorted((a, b) => Number(classOf(a.item) === "ask") - Number(classOf(b.item) === "ask"));
   const merged = new Map<string, Task>();
   for (const place of places) {
     const key = place.item.group ?? place.at;
@@ -574,6 +591,8 @@ export const renderReview = (
     else merged.set(key, { number: merged.size + 1, places: [place] });
   }
   const tasks = [...merged.values()];
+  const must = tasks.filter(({ places: [{ item }] }) => classOf(item) === "must").length;
+  const ask = tasks.length - must;
   const taskIndex: TaskIndex = new Map(
     tasks.flatMap((task) => task.places.map(({ at }): [string, Task] => [at, task])),
   );
@@ -603,7 +622,7 @@ export const renderReview = (
     const label = `${where}，${KINDS[item.kind].title}，${escapeHtml(item.name)}`;
     const content = item.closeup ? `<img src="${item.closeup}" alt="">` : String(number);
     const badge = total > 1 ? `<b>×${total}</b>` : "";
-    return `<a class="chip ${kindClass(item.kind)}" href="#${at}" data-task="${at}" title="${label}" aria-label="${label}">${content}${badge}</a>`;
+    return `<a class="chip ${classOf(item)}" href="#${at}" data-task="${at}" title="${label}" aria-label="${label}">${content}${badge}</a>`;
   });
   const dock =
     tasks.length > 0

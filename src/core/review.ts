@@ -12,10 +12,12 @@ import { redactSecrets } from "../utils/redact";
 import type { AssetDependencies } from "./assets";
 import type { MoonvyClient } from "./client";
 import { locateInPage } from "./compare";
+import { fingerprintOf, looksSame } from "./fingerprint";
 import { getRect, relativeMetrics } from "./genome/layout";
 import type { GenomeReader } from "./genome/reader";
 import { findMissingImages } from "./missingImages";
-import { countKinds, kindClass, KINDS, renderReview } from "./reviewPage";
+import { applyVerdicts, baseName, identityOf, type CheckVerdict } from "./reviewCheck";
+import { classOf, countKinds, KINDS, renderReview } from "./reviewPage";
 import { getScreenshot } from "./screenshot";
 import { exportSlices, type ExportFileResult } from "./slices";
 
@@ -43,6 +45,8 @@ export interface ReviewItem {
   closeup?: string;
   /** 相同的值表示同一个图标、图片或形状，只需处理一次；没有重复时省略。 */
   group?: string;
+  /** AI 看图后的判断；没有判断过时省略。 */
+  verdict?: Pick<CheckVerdict, "result" | "reason">;
 }
 
 export interface DesignReview {
@@ -73,6 +77,10 @@ export type ReviewSummary = Record<ReviewKind, number> & {
   truncated: boolean;
   /** 需要处理的问题，要改的在前；`designs` 是出现的设计稿。 */
   problems: ReviewProblem[];
+  /** 完整的检查结果，供截图和统计使用。 */
+  reviews: DesignReview[];
+  /** 没有对应问题的判断。 */
+  unknownVerdicts: string[];
 };
 
 export interface ReviewProblem {
@@ -94,10 +102,6 @@ const jpegUrl = (data: Buffer): string => `data:image/jpeg;base64,${data.toStrin
 
 const describe = (error: unknown): string =>
   redactSecrets(error instanceof Error ? error.message : String(error));
-
-/** 复制图层时 Sketch 会追加“备份 2”之类的后缀。 */
-const baseName = (name: string): string =>
-  name.replace(/\s*(备份|副本|copy)\s*\d*$/i, "").trim() || name;
 
 /** 名称表明是固定素材，尺寸再像封面也要确认。 */
 const FIXED_NAME_RE =
@@ -362,19 +366,9 @@ export const reviewDesign = async (
 
 /** 切图问题与图层自身的导出设置有关，不合并；推测类不需要逐个处理。 */
 const GROUPED_KINDS = new Set<ReviewKind>(["icon", "picture", "outline"]);
-const FINGERPRINT_SIZE = 16;
-/** 每格颜色允许的差异（0–255）；同一图标实测在 13 以内，被别的图层盖住一角时超过 200。 */
-const FINGERPRINT_TOLERANCE = 32;
 
 /** 不比较画面时用空指纹，彼此总是相同。 */
 const NO_PIXELS = Buffer.alloc(0);
-
-const fingerprintOf = (closeup: string): Promise<Buffer> =>
-  sharp(Buffer.from(closeup.split(",")[1] ?? "", "base64"))
-    .resize(FINGERPRINT_SIZE, FINGERPRINT_SIZE, { fit: "fill" })
-    .removeAlpha()
-    .raw()
-    .toBuffer();
 
 /**
  * 找出重复的图标、图片和形状，让 UI 只处理一次。
@@ -396,15 +390,9 @@ export const groupSame = async (designs: readonly DesignReview[]): Promise<Desig
     const isIcon = item.kind === "icon";
     if (isIcon && !item.closeup) continue;
     const pixels = isIcon ? await fingerprintOf(item.closeup ?? "") : NO_PIXELS;
-    const key = `${item.kind}|${baseName(item.name)}|${item.detail}`;
+    const key = identityOf(item);
     const candidates = known.get(key) ?? [];
-    const match = candidates.find(
-      (candidate) =>
-        candidate.pixels.length === pixels.length &&
-        candidate.pixels.every(
-          (value, index) => Math.abs(value - (pixels[index] ?? 0)) <= FINGERPRINT_TOLERANCE,
-        ),
-    );
+    const match = candidates.find((candidate) => looksSame(candidate.pixels, pixels));
     if (match) match.items.push(item);
     else known.set(key, [...candidates, { pixels, items: [item] }]);
   }
@@ -419,8 +407,9 @@ export const groupSame = async (designs: readonly DesignReview[]): Promise<Desig
 const problemsOf = (designs: readonly DesignReview[]): ReviewProblem[] => {
   const problems = new Map<string, ReviewProblem>();
   for (const [index, { name, folder, items }] of designs.entries()) {
-    for (const [number, { kind, name: layer, detail, group }] of items.entries()) {
-      const level = kindClass(kind);
+    for (const [number, item] of items.entries()) {
+      const { kind, name: layer, detail, group } = item;
+      const level = classOf(item);
       if (level === "guess") continue;
       const key = group ?? `${index}-${number}`;
       const place = folder ? `${folder} / ${name}` : name;
@@ -448,6 +437,7 @@ export const reviewUrl = async (
   url: string,
   output: string,
   { client, createReader, ...resources }: ReviewDependencies,
+  verdicts: readonly CheckVerdict[] = [],
 ): Promise<ReviewSummary> => {
   const { fileId } = client.parseUrl(url);
   const listing = fileId
@@ -486,13 +476,15 @@ export const reviewUrl = async (
     },
   );
   if (errors.length === checked.length) throw errors[0];
-  const designs = await groupSame(checked);
+  const { designs, unknown } = applyVerdicts(await groupSame(checked), verdicts);
   await writeFile(output, renderReview(designs, listing), "utf8");
   return {
     designs: designs.length,
     failed: errors.length,
     truncated: listing.truncated,
     problems: problemsOf(designs),
+    reviews: designs,
+    unknownVerdicts: unknown,
     ...countKinds(designs),
   };
 };
