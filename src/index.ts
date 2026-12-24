@@ -78,7 +78,9 @@ const main = async (): Promise<void> => {
   const dashboard = values.web
     ? await startWebDashboard({ client: runtime.client, config, port: webPort })
     : null;
-  if (dashboard) logger.debug("web dashboard listening", { url: `http://127.0.0.1:${webPort}` });
+  if (dashboard) {
+    logger.info("web dashboard listening", { url: `http://127.0.0.1:${webPort}` });
+  }
   const shutdown = async (): Promise<void> => {
     dashboard?.close();
     await runtime.server.close();

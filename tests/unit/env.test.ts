@@ -67,6 +67,15 @@ describe("toErrorMessage", () => {
 });
 
 describe("createLogger", () => {
+  it("writes info output even when debug is disabled", () => {
+    const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    createLogger(false).info("ready", { url: "http://127.0.0.1:8787" });
+    expect(write).toHaveBeenCalledWith(
+      '[moonvy-mcp-final] info ready {"url":"http://127.0.0.1:8787"}\n',
+    );
+    write.mockRestore();
+  });
+
   it("writes debug output to stderr only when debug is enabled", () => {
     const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     try {

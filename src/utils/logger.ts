@@ -2,6 +2,7 @@ import { SERVER_NAME } from "../constants";
 
 /** 日志输出到 stderr（stdout 用于 MCP 协议），默认静默，不得传入凭据。 */
 export interface Logger {
+  info: (message: string, details?: Record<string, unknown>) => void;
   debug: (message: string, details?: Record<string, unknown>) => void;
   error: (message: string, error?: unknown) => void;
 }
@@ -20,6 +21,7 @@ const safeJson = (value: unknown): string => {
 };
 
 export const createLogger = (debug: boolean): Logger => ({
+  info: (message, details) => write("info", message, details),
   debug: (message, details) => {
     if (debug) write("debug", message, details);
   },
