@@ -48,11 +48,12 @@ export const parseMoonvyUrl = (value: string): MoonvyIds => {
     throw new MoonvyError("INVALID_URL", "Moonvy URL contains malformed percent-encoding.");
   }
 
+  const cleanPath = url.pathname.replace(/\/+$/, "");
   return {
     projectId: ids[0],
     dirId: ids[1],
     fileId: ids[2],
-    cleanUrl: `${url.origin}${url.pathname}`,
+    cleanUrl: `${url.origin}${cleanPath}`,
   };
 };
 

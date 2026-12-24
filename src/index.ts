@@ -79,7 +79,15 @@ const main = async (): Promise<void> => {
 
   const runtime = await runStdioServerWithRuntime({ config });
   const dashboard = values.web
-    ? await startWebDashboard({ client: runtime.client, config, port: webPort })
+    ? await startWebDashboard({
+        client: runtime.client,
+        config,
+        getCacheStats: () => ({
+          ...runtime.client.getCacheStats(),
+          asset: runtime.assetCache.stats(),
+        }),
+        port: webPort,
+      })
     : null;
   if (dashboard) {
     const url = `http://127.0.0.1:${webPort}`;

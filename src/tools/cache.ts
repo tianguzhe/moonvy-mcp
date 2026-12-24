@@ -2,25 +2,25 @@ import { tool } from "./response";
 import type { ToolModule } from "./types";
 
 /** `moonvy_clear_cache`：清空设计稿缓存。 */
-export const registerCacheTools: ToolModule = (server, { client }) => {
+export const registerCacheTools: ToolModule = (server, { client, assetCache }) => {
   server.registerTool(
     "moonvy_cache_stats",
     {
       title: "Get Moonvy cache statistics",
       description:
-        "Return current in-memory design and directory cache entries plus cumulative hits, misses and concurrent request deduplication counts since server start. No design data or credentials are returned.",
+        "Return current in-memory design, directory and asset cache entries plus cumulative hits, misses and concurrent request deduplication counts since server start. No design data or credentials are returned.",
       inputSchema: {},
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
-    tool(async () => client.getCacheStats()),
+    tool(async () => ({ ...client.getCacheStats(), asset: assetCache.stats() })),
   );
 
   server.registerTool(
     "moonvy_clear_cache",
     {
-      title: "Clear Moonvy genome cache",
+      title: "Clear Moonvy runtime caches",
       description:
-        "Clear the in-memory design cache. Call it when a design changed in Moonvy and must be fetched again.",
+        "Clear the in-memory design, directory and asset caches. Call it when a design changed in Moonvy and must be fetched again.",
       inputSchema: {},
       annotations: {
         readOnlyHint: false,
@@ -31,6 +31,7 @@ export const registerCacheTools: ToolModule = (server, { client }) => {
     },
     tool(async () => {
       client.clearCache();
+      assetCache.clear();
       return { cleared: true };
     }),
   );

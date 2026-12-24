@@ -4,12 +4,7 @@ import { join } from "node:path";
 
 import sharp, { type OutputInfo } from "sharp";
 
-import {
-  DOWNLOAD_STALL_MS,
-  DOWNLOAD_TIMEOUT_MS,
-  MAX_ASSET_BYTES,
-  RESERVED_FILENAME_RE,
-} from "../constants";
+import { RESERVED_FILENAME_RE } from "../constants";
 import { isMoonvyError, MoonvyError } from "../errors";
 import type { DesignData, GenomeNode, SliceFormat, SliceScale } from "../types/moonvy";
 import type { Platform } from "../types/style";
@@ -17,9 +12,9 @@ import { toSafeStem } from "../utils/filename";
 import { ensureDirectory, resolveOutputDir, writeFileExclusive } from "../utils/fs";
 import { toFiniteNumber } from "../utils/number";
 import { asRecord, childrenOf, getString, stringify } from "../utils/record";
-import { assetUrl } from "./assets";
+import { assetUrl, fetchAsset, type AssetCache } from "./assets";
 import type { GenomeReader } from "./genome/reader";
-import { requestBytes, type Fetch } from "./http";
+import type { BytesResponse, Fetch } from "./http";
 
 /** 切图的一个源文件。 */
 export interface SliceSource {
@@ -89,6 +84,8 @@ export interface ExportSlicesResult {
 export interface SliceDependencies {
   reader: Pick<GenomeReader, "pagesInScope">;
   fetchImpl?: Fetch;
+  assetCache?: AssetCache;
+  assetInflight?: Map<string, Promise<BytesResponse>>;
 }
 
 interface SourceImage {
@@ -283,16 +280,14 @@ const fetchSource = async (
   design: DesignData,
   source: SliceSource,
   fetchImpl: Fetch,
+  assetCache?: AssetCache,
+  assetInflight?: Map<string, Promise<BytesResponse>>,
 ): Promise<SourceImage> => {
-  const response = await requestBytes(
+  const response = await fetchAsset(
     assetUrl(design.node, design.genome, source.hash),
-    {
-      timeoutMs: DOWNLOAD_TIMEOUT_MS,
-      stallMs: DOWNLOAD_STALL_MS,
-      maxBytes: MAX_ASSET_BYTES,
-      label: "Slice download",
-    },
     fetchImpl,
+    assetCache,
+    assetInflight,
   );
   try {
     const metadata = await sharp(response.bytes).metadata();
@@ -479,7 +474,13 @@ export const exportSlices = async (
       try {
         let pending = sourceCache.get(source.hash);
         if (!pending) {
-          pending = fetchSource(design, source, deps.fetchImpl ?? globalThis.fetch);
+          pending = fetchSource(
+            design,
+            source,
+            deps.fetchImpl ?? globalThis.fetch,
+            deps.assetCache,
+            deps.assetInflight,
+          );
           sourceCache.set(source.hash, pending);
         }
         const rendered = await render(await pending, source, job.format, scale);

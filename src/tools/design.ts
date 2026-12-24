@@ -108,7 +108,12 @@ export const registerDesignTools: ToolModule = (server, context) => {
         design,
         fileId,
         SCREENSHOT_DIMENSION.default,
-        { reader, fetchImpl: context.fetchImpl },
+        {
+          reader,
+          fetchImpl: context.fetchImpl,
+          assetCache: context.assetCache,
+          assetInflight: context.assetInflight,
+        },
       );
       const [frame] = frames;
       // 多个画板时预览图与坐标没有固定的换算关系。

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { createAssetCache } from "../../src/core/assets";
 import { createTtlCache } from "../../src/core/cache";
 
 describe("createTtlCache", () => {
@@ -52,5 +53,17 @@ describe("createTtlCache", () => {
     expect(cache.size).toBe(1);
     cache.clear();
     expect(cache.size).toBe(0);
+  });
+});
+
+describe("createAssetCache", () => {
+  it("tracks asset hits and skips oversized responses", () => {
+    const cache = createAssetCache(1000);
+    const response = { status: 200, contentType: "image/png", bytes: new Uint8Array([1, 2]) };
+    cache.set("https://fs.moonvy.com/a", response);
+    expect(cache.get("https://fs.moonvy.com/a")).toEqual(response);
+    expect(cache.get("https://fs.moonvy.com/missing")).toBeUndefined();
+    cache.recordInflightDedupe();
+    expect(cache.stats()).toMatchObject({ entries: 1, hits: 1, misses: 1, inflightDedupes: 1 });
   });
 });

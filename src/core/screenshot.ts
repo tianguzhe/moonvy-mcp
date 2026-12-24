@@ -88,7 +88,12 @@ export const getScreenshot = async (
   deps: AssetDependencies,
 ): Promise<Screenshot> => {
   const asset = resolveAssetSource(design, nodeId, { type: "snapshot" }, deps.reader);
-  const { bytes } = await fetchAsset(asset.url, deps.fetchImpl);
+  const { bytes } = await fetchAsset(
+    asset.url,
+    deps.fetchImpl,
+    deps.assetCache,
+    deps.assetInflight,
+  );
   const requested = deps.reader.findNode(nodeId)?.node;
   try {
     const isOwn =

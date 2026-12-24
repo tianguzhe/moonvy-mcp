@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 资源下载、截图和切图导出共享按 URL/hash 的内存缓存与并发去重，`moonvy_cache_stats` 和 Web 控制台增加资源缓存统计；`moonvy_clear_cache` 会清空全部运行时缓存
+- Web 控制台增加进程 PID、断线重连提示和资源缓存信息；桌面端压缩为单屏布局，缓存统计仍只代表当前 MCP 进程启动后的累计值
+- Moonvy URL 缓存键统一去掉尾部斜杠，减少同一设计不同链接写法造成的重复读取
 - 缺图响应增加 `sourceAvailable`、`snapshotAvailable`、`snapshotSourceNodeId` 和 `snapshotScope`，明确区分原始资源缺失与可用于视觉对照的渲染快照；快照不会被当作源资源
 - `moonvy_get_screenshot` 增加 `renderedScope`，明确返回图层本身、祖先裁剪、完整祖先或文件预览；`moonvy_get_design` 增加 `previewAsset` 下载提示
 - `moonvy_get_ui_spec` 传入 `workspaceDir` 时默认自动更新 `.moonvy-mcp/missing-images.json`，可用 `recordMissingImages: false` 关闭

@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
 import { SERVER_NAME, SERVER_VERSION } from "./constants";
+import { createAssetCache } from "./core/assets";
 import {
   createMoonvyClient,
   type MoonvyClient,
@@ -33,11 +34,14 @@ export type ServerDependencies = MoonvyClientDependencies;
 export interface MoonvyRuntime {
   server: McpServer;
   client: MoonvyClient;
+  assetCache: ReturnType<typeof createAssetCache>;
 }
 
 /** 创建工具处理器共用的依赖。 */
 const createToolContext = (deps: ServerDependencies): ToolContext => {
   const client = createMoonvyClient(deps);
+  const assetCache = createAssetCache(deps.config.cacheTtlMs);
+  const assetInflight = new Map<string, Promise<import("./core/http").BytesResponse>>();
   // `getDesignData` 返回的 genome 会在客户端缓存中复用。按 genome 对象复用
   // reader，避免连续调用多个设计工具时重复建立节点索引。
   const readers = new WeakMap<object, Map<Platform, GenomeReader>>();
@@ -54,6 +58,8 @@ const createToolContext = (deps: ServerDependencies): ToolContext => {
       return reader;
     },
     fetchImpl: deps.fetchImpl,
+    assetCache,
+    assetInflight,
   };
 };
 
@@ -65,7 +71,7 @@ export const createMcpRuntime = (deps: ServerDependencies): MoonvyRuntime => {
   );
   const context = createToolContext(deps);
   for (const register of toolModules) register(server, context);
-  return { server, client: context.client };
+  return { server, client: context.client, assetCache: context.assetCache };
 };
 
 export const createMcpServer = (deps: ServerDependencies): McpServer =>

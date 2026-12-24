@@ -622,9 +622,19 @@ describe("asset tools over MCP", () => {
 
     // 预览图取不到时仍能靠大纲继续。
     broken = true;
+    await client.callTool({ name: "moonvy_clear_cache", arguments: {} });
     const partial = await open();
     expect(partial).toHaveLength(2);
-    expect(JSON.parse(partial[0]?.text ?? "")).toHaveProperty("screenshotError");
+    expect(
+      partial
+        .filter((block): block is { type: "text"; text: string } => block.type === "text")
+        .filter((block) => block.text.trimStart().startsWith("{"))
+        .map((block) => JSON.parse(block.text) as Record<string, unknown>)
+        .find(
+          (value) =>
+            (value.previewAsset as { available?: boolean } | undefined)?.available === false,
+        ),
+    ).toMatchObject({ previewAsset: { available: false } });
     await client.close();
   });
 

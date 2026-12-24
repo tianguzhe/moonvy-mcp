@@ -7,6 +7,7 @@ import type { AssetType, DesignData, GenomeNode } from "../types/moonvy";
 import { sanitizeFilename } from "../utils/filename";
 import { resolveOutputDir, writeFileExclusive } from "../utils/fs";
 import { asRecord, getString, isRecord, records, stringify } from "../utils/record";
+import { createTtlCache, type TtlCache } from "./cache";
 import { fillToCss } from "./genome/fill";
 import type { GenomeReader } from "./genome/reader";
 import { isUnslicedBitmap } from "./genome/style";
@@ -25,6 +26,44 @@ const CONTENT_TYPE_EXTENSIONS: readonly [string, string][] = [
   ["avif", ".avif"],
   ["jxl", ".jxl"],
 ];
+
+const MAX_CACHED_ASSET_BYTES = 10 * 1024 * 1024;
+
+export interface AssetCacheStats {
+  entries: number;
+  hits: number;
+  misses: number;
+  inflightDedupes: number;
+}
+
+export interface AssetCache {
+  get: (url: string) => BytesResponse | undefined;
+  set: (url: string, response: BytesResponse) => void;
+  recordInflightDedupe: () => void;
+  clear: () => void;
+  stats: () => AssetCacheStats;
+}
+
+export const createAssetCache = (ttlMs: number, maxEntries = 16): AssetCache => {
+  const cache: TtlCache<string, BytesResponse> = createTtlCache({ ttlMs, maxEntries });
+  const metrics = { hits: 0, misses: 0, inflightDedupes: 0 };
+  return {
+    get: (url) => {
+      const value = cache.get(url);
+      if (value) metrics.hits += 1;
+      else metrics.misses += 1;
+      return value;
+    },
+    set: (url, response) => {
+      if (response.bytes.byteLength <= MAX_CACHED_ASSET_BYTES) cache.set(url, response);
+    },
+    recordInflightDedupe: () => {
+      metrics.inflightDedupes += 1;
+    },
+    clear: () => cache.clear(),
+    stats: () => ({ entries: cache.size, ...metrics }),
+  };
+};
 
 /** 资源的下载地址与文件名。 */
 export interface AssetSource {
@@ -62,6 +101,8 @@ export interface AssetDependencies {
   /** 用于定位图层及其父图层。 */
   reader: Pick<GenomeReader, "findNode">;
   fetchImpl?: Fetch;
+  assetCache?: AssetCache;
+  assetInflight?: Map<string, Promise<BytesResponse>>;
 }
 
 /** 解析文件哈希对应的下载地址。 */
@@ -213,9 +254,21 @@ export const resolveAssetSource = (
 };
 
 /** 从白名单域名下载资源。 */
-export const fetchAsset = (url: string, fetchImpl?: Fetch): Promise<BytesResponse> => {
+export const fetchAsset = async (
+  url: string,
+  fetchImpl: Fetch = globalThis.fetch,
+  assetCache?: AssetCache,
+  assetInflight?: Map<string, Promise<BytesResponse>>,
+): Promise<BytesResponse> => {
   assertAllowedDownloadUrl(url);
-  return requestBytes(
+  const cached = assetCache?.get(url);
+  if (cached) return cached;
+  const pending = assetInflight?.get(url);
+  if (pending) {
+    assetCache?.recordInflightDedupe();
+    return pending;
+  }
+  const load = requestBytes(
     url,
     {
       timeoutMs: DOWNLOAD_TIMEOUT_MS,
@@ -225,6 +278,14 @@ export const fetchAsset = (url: string, fetchImpl?: Fetch): Promise<BytesRespons
     },
     fetchImpl,
   );
+  assetInflight?.set(url, load);
+  try {
+    const response = await load;
+    assetCache?.set(url, response);
+    return response;
+  } finally {
+    if (assetInflight?.get(url) === load) assetInflight.delete(url);
+  }
 };
 
 /** `writeFileExclusive` 会包装系统错误，原始错误码在 `cause` 上。 */
@@ -241,7 +302,7 @@ export const downloadAsset = async (
   const outputDir = resolveOutputDir(options.outputDir);
   const asset = resolveAssetSource(design, nodeId, options, deps.reader);
 
-  const response = await fetchAsset(asset.url, deps.fetchImpl);
+  const response = await fetchAsset(asset.url, deps.fetchImpl, deps.assetCache, deps.assetInflight);
 
   const ALLOWED_EXT = new Set([
     ".png",

@@ -109,7 +109,12 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
             groupByFrame,
             platform: platform ?? context.defaultPlatform,
           },
-          { reader, fetchImpl: context.fetchImpl },
+          {
+            reader,
+            fetchImpl: context.fetchImpl,
+            assetCache: context.assetCache,
+            assetInflight: context.assetInflight,
+          },
         );
       },
     ),
@@ -150,7 +155,12 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
         design,
         nodeId,
         { type, sliceFormat, filename, outputDir },
-        { reader, fetchImpl: context.fetchImpl },
+        {
+          reader,
+          fetchImpl: context.fetchImpl,
+          assetCache: context.assetCache,
+          assetInflight: context.assetInflight,
+        },
       );
     }),
   );
@@ -192,6 +202,8 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
         const { data, mimeType, ...info } = await getScreenshot(design, target, maxDimension, {
           reader,
           fetchImpl: context.fetchImpl,
+          assetCache: context.assetCache,
+          assetInflight: context.assetInflight,
         });
         const image = { type: "image" as const, data: data.toString("base64"), mimeType };
         return { content: [...ok(info).content, image] };

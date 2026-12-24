@@ -28,6 +28,12 @@ describe("parseMoonvyUrl", () => {
     });
   });
 
+  it("normalizes trailing slashes to the same cache URL", () => {
+    expect(parseMoonvyUrl("https://moonvy.com/project/p/d/").cleanUrl).toBe(
+      "https://moonvy.com/project/p/d",
+    );
+  });
+
   it("decodes percent-encoded identifiers and drops credentials", () => {
     const parsed = parseMoonvyUrl("https://user:pass@moonvy.com/project/a%20b/c");
     expect(parsed.projectId).toBe("a b");
