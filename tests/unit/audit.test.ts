@@ -49,6 +49,12 @@ describe("auditDesign", () => {
       label("latin", "Hello", 36),
       // 取自真实设计稿：窄体字 Akrobat 的平均字宽只有约 0.4em。
       label("condensed", "36 Episodes", 71),
+      // 取自真实设计稿：倒计时的冒号，标点比字母窄得多。
+      box("colon", [0, 0, 8, 50], {
+        type: "text",
+        textbox: { text: ":", segments: [{ fontSize: 40, lineHeight: { value: 50 } }] },
+      }),
+      label("narrow-letters", "illicit", 28),
       label("latin-overflows", "Contact us for more assistance", 60),
       label("cjk-fits", "立即购买", 64),
       label("cjk-overflows", "立即购买", 50),

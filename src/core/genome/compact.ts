@@ -2,6 +2,7 @@ import type { JsonObject } from "../../types/moonvy";
 import type { LayerTree, LayerTreeNode, NodeStyle } from "../../types/style";
 import { FLOW_TOLERANCE, inferContainerFlow, type ContainerFlow, type Flow } from "./flow";
 import { toNativeLength, toNativeStyle } from "./native";
+import { decorationToCss } from "./style";
 import { cssLength } from "./units";
 
 /** 富文本片段，字号已换算为输出单位。 */
@@ -11,6 +12,8 @@ export interface CompactSegment {
   fontSize: string | number | null;
   fontWeight: string | number | null;
   color: string | null;
+  textDecoration?: string;
+  italic?: true;
 }
 
 type Length = string | number;
@@ -60,6 +63,10 @@ export interface CompactNode {
   images?: string[];
   /** 仅多段富文本返回，单段信息已在样式中。 */
   segments?: CompactSegment[];
+  /** 段落之间的额外间距，已换算为输出单位；CSS 没有对应属性。 */
+  paragraphSpacing?: Length;
+  /** 蒙版：裁剪其后若干个可见的同级图层。 */
+  masksNext?: number;
   relativeX?: number;
   relativeY?: number;
   width?: number;
@@ -108,10 +115,11 @@ const geometryOf = (style: NodeStyle): Pick<CompactNode, "css" | "frame"> => {
   };
 };
 
+const outputLength = (value: number, style: NodeStyle): Length =>
+  (isNative(style) ? toNativeLength(value, style.units.scale) : cssLength(value, style.units)) ?? 0;
+
 const layoutOf = (flow: ContainerFlow | Flow, style: NodeStyle): CompactLayout => {
-  const length = (value: number): Length =>
-    (isNative(style) ? toNativeLength(value, style.units.scale) : cssLength(value, style.units)) ??
-    0;
+  const length = (value: number): Length => outputLength(value, style);
   const { mode, gaps, align, items } = flow;
   const even = Math.max(...gaps) - Math.min(...gaps) <= FLOW_TOLERANCE;
   const average = gaps.reduce((total, gap) => total + gap, 0) / gaps.length;
@@ -131,6 +139,9 @@ const segmentsOf = (style: NodeStyle): CompactSegment[] =>
     fontSize: isNative(style)
       ? toNativeLength(segment.fontSize, style.units.scale)
       : cssLength(segment.fontSize, style.units),
+    ...(segment.textDecoration && !isNative(style)
+      ? { textDecoration: decorationToCss(segment.textDecoration) }
+      : {}),
   }));
 
 /** 把完整图层树压缩为适合模型阅读的形式，并提取重复样式。 */
@@ -186,6 +197,9 @@ export const compactTree = ({ tree, ...summary }: LayerTree): CompactTree => {
     if (images.length > 0) output.images = images;
     const segments = segmentsOf(style);
     if (segments.length > 1) output.segments = segments;
+    const { paragraphSpacing } = style.typography ?? {};
+    if (paragraphSpacing) output.paragraphSpacing = outputLength(paragraphSpacing, style);
+    if (style.masksNext !== undefined) output.masksNext = style.masksNext;
   };
 
   const convert = (node: LayerTreeNode): CompactNode => {

@@ -636,6 +636,28 @@ describe("MCP server", () => {
     await client.close();
   });
 
+  it("keeps layer lists within the character budget including their summary", async () => {
+    const children = Array.from({ length: 300 }, (_, i) => ({
+      id: `9:${i}`,
+      name: "n",
+      type: "layer",
+      rect: { x: 0, y: 0, w: 1, h: 1 },
+    }));
+    const client = await connect((request) =>
+      request.url === GENOME_URL ? jsonResponse({ pages: [{ id: "1:1", children }] }) : undefined,
+    );
+    // 逐个字符移动上限，总会遇到恰好填满的情况。
+    for (let maxChars = 8_000; maxChars < 8_200; maxChars += 7) {
+      const result = await client.callTool({
+        name: "moonvy_list_layers",
+        arguments: { url: FILE_URL, maxChars },
+      });
+      expect(text(result).length).toBeLessThanOrEqual(maxChars);
+      expect(payload(result)).toMatchObject({ truncatedBy: "maxChars" });
+    }
+    await client.close();
+  });
+
   it("lists project pages", async () => {
     const client = await connect((request) =>
       request.url === `${API}/anynode/list`

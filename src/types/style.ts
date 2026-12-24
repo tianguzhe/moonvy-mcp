@@ -143,6 +143,10 @@ export interface TypographyStyle {
   color: string | null;
   /** 全部文本段（多段富文本），CSS 取首段。 */
   segments?: TypographySegment[];
+  /** 段落（以换行符分隔）之间的额外间距（源 px）；只有一段或没有间距时省略。 */
+  paragraphSpacing?: number;
+  /** 全文都是斜体；只有部分斜体时标在 `segments` 上。 */
+  italic?: true;
 }
 
 export interface TypographySegment {
@@ -151,6 +155,9 @@ export interface TypographySegment {
   fontSize: number | null;
   fontWeight: string | number | null;
   color: string | null;
+  /** 仅在各段装饰不一致时，写在带装饰的片段上。 */
+  textDecoration?: string;
+  italic?: true;
 }
 
 /** 节点的完整样式。 */
@@ -175,6 +182,8 @@ export interface NodeStyle {
   /** CSS `mix-blend-mode` 取值；默认混合时为 null。 */
   blendMode: string | null;
   clipContent: boolean | null;
+  /** 该图层是蒙版，裁剪同一父图层中其后的若干个可见图层；0 表示没有可裁剪的图层。 */
+  masksNext?: number;
   /** 可直接使用的 CSS 声明。 */
   css: Record<string, string>;
 }

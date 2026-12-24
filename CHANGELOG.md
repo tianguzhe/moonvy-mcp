@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- 修复蒙版被当成普通色块：只用于裁剪的蒙版不再返回填充、描边和效果，并用 `masksNext` 标明裁剪其后的几个图层；Sketch 中自身可见的蒙版照常返回外观
+- 修复多段文字只有部分带下划线或删除线时装饰丢失或误用于全文，改为标在 `segments` 上；新增 `paragraphSpacing` 段落间距
+- 修复删除线在 web 输出为无效的 `strikethrough`，改为 `line-through`
+- 修复斜体丢失：web 返回 `fontStyle`，Android / iOS 返回 `italic`
+- 已标切图的 Figma 路径不再返回矩形背景，避免与切图重复绘制
+- `moonvy_audit_project` 不再把冒号等窄字符误报为文本溢出；修复 `moonvy_list_layers` 的响应略超 `maxChars`
+- 以上改动会使 `moonvy_diff_design` 在首次对比旧基准时把蒙版等图层列为改动，确认后传 `saveBaseline: true` 即可
 - 读取设计稿时先确认版本（5 秒内不重复确认），重新上传后无需清缓存即可读到新稿，未变化时不再下载；`moonvy_diff_design` 只刷新所对比的设计稿，不再清空全部缓存
 - 索引新增 `folder` 与 `updatedAt`；`moonvy_get_tree_by_name` 的候选附带这两项，同名设计稿另附画板数、尺寸与方向（需重新运行 `moonvy_sync_project`）
 - 修复目录列表最后一页超出 `limit` 时未标 `truncated`，导致 `moonvy_sync_project` 误删未列出的设计稿及其 tags、aliases

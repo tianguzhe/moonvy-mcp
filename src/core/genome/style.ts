@@ -96,6 +96,10 @@ const normalizeLineHeight = (raw: unknown): NormalizedLineHeight => {
   return { value: number, unit: normalized };
 };
 
+/** 月维的删除线写作 `strikethrough`，不是合法的 CSS 取值，浏览器会忽略整条声明。 */
+export const decorationToCss = (decoration: string): string =>
+  decoration === "strikethrough" ? "line-through" : decoration;
+
 /** 行高转为 CSS；百分比行高是比例，不参与 px/rpx 换算。 */
 const lineHeightToCss = (text: TypographyStyle, units: DesignUnits): string | undefined => {
   if (text.lineHeightUnit === "auto") return "normal";
@@ -160,6 +164,12 @@ const readFontFamily = (segment: GenomeNode): string | null => {
   return length === -1 ? family : words.slice(0, length + 1).join(" ");
 };
 
+/** 是否斜体；与字重一样只写在字体样式名里，如 `Bold Italic`。 */
+const isItalic = (segment: GenomeNode): boolean => {
+  const { style, postscriptName } = asRecord(segment.fontName);
+  return [style, postscriptName].some((name) => /italic|oblique/i.test(getString(name) ?? ""));
+};
+
 /** 片段文字；Sketch 来源只给出在全文中的起止位置。 */
 const readSegmentText = (segment: GenomeNode, fullText: string | null): string | null => {
   const own = getString(segment.text) ?? getString(segment.characters);
@@ -218,8 +228,15 @@ const extractTypography = (
 
   if (text === null && Object.keys(source).length === 0) return null;
 
-  const segments = asArray(textbox.segments).map((raw) => {
+  const decorationVerified = asRecord(genome.meta).from !== "sketch";
+  const decorations = records(textbox.segments).map(
+    (item) => getString(item.textDecoration) ?? "none",
+  );
+  // CSS 装饰会作用于整个元素且子元素无法取消，因此各段不一致时只标在片段上。
+  const mixedDecoration = decorationVerified && new Set(decorations).size > 1;
+  const segments = asArray(textbox.segments).map((raw, index) => {
     const seg = asRecord(raw);
+    const decoration = mixedDecoration ? decorations[index] : undefined;
     const segFills = seg.fills ?? seg.fill;
     const segFill = topVisibleFill(asArray(segFills));
     return {
@@ -228,8 +245,11 @@ const extractTypography = (
       fontSize: roundTo(seg.fontSize),
       fontWeight: readFontWeight(seg),
       color: fillToCss(segFill, byteChannels),
+      ...(decoration && decoration !== "none" ? { textDecoration: decoration } : {}),
+      ...(isItalic(seg) ? { italic: true as const } : {}),
     };
   });
+  const paragraphSpacing = roundTo(textbox.spacing) ?? 0;
   const topFill = topVisibleFill(fills);
   const gradient = topFill ? normalizeFillDetail(topFill, byteChannels).gradient : undefined;
   const pixelHeights = [source, ...records(textbox.segments)].map((item) => {
@@ -247,13 +267,15 @@ const extractTypography = (
     lineHeightUnit: lineHeight.unit,
     letterSpacing: roundTo(asRecord(source.letterSpacing).value ?? source.letterSpacing),
     textAlign: getString(source.textAlign) ?? getString(textbox.align),
-    textDecoration: getString(source.textDecoration),
+    textDecoration: mixedDecoration ? null : getString(source.textDecoration),
     // Sketch 来源的下划线常与画面不符：可能是删除线，也可能根本没有。
-    decorationVerified: asRecord(genome.meta).from !== "sketch",
+    decorationVerified,
     postScriptName: getString(fontName.postscriptName),
     singleLine: isSingleLine(node, text, pixelHeights),
     color: fillToCss(topFill, byteChannels),
     ...(gradient ? { gradient } : {}),
+    ...(isItalic(source) && segments.every((item) => item.italic) ? { italic: true as const } : {}),
+    ...(paragraphSpacing > 0 && text?.trim().includes("\n") ? { paragraphSpacing } : {}),
   };
 };
 
@@ -389,6 +411,29 @@ const readBlendMode = (node: GenomeNode): string | null => {
   return BLEND_MODES.has(mode) ? mode : null;
 };
 
+const isMask = (node: GenomeNode): boolean => asRecord(node.blend).isMask === true;
+
+/** 蒙版裁剪的图层数：从其后一个图层起，到下一个蒙版或脱离蒙版链的图层为止。 */
+const countMasked = (node: GenomeNode, parent: GenomeNode | null): number => {
+  const siblings = parent ? childrenOf(parent) : [];
+  const following = siblings.slice(siblings.indexOf(node) + 1).filter(isNodeVisible);
+  const end = following.findIndex(
+    (sibling) => isMask(sibling) || asRecord(sibling.blend).breaksMaskChain === true,
+  );
+  return end === -1 ? following.length : end;
+};
+
+/**
+ * 填充、描边和效果不会按图层的矩形边界画出来，返回它们会让人画出多余的色块：
+ * - `isPureMask`（Figma）只提供裁剪形状；Sketch 的蒙版没有该标记，自身会画出来。
+ * - Figma 的 `vector` 是任意路径，已标切图时外观都在切图里；Sketch 的矩形也标为 `vector`，不适用。
+ */
+const isShapeOnly = (genome: Genome, node: GenomeNode): boolean =>
+  (isMask(node) && asRecord(node.blend).isPureMask === true) ||
+  (asRecord(genome.meta).from === "figma" &&
+    node.subType === "vector" &&
+    Object.keys(asRecord(node.slices)).length > 0);
+
 /** 计算节点的完整样式，`parent` 为 null 表示画板。 */
 export const extractNodeStyle = (
   genome: Genome,
@@ -400,11 +445,12 @@ export const extractNodeStyle = (
     byteChannels = false,
   }: { markBitmaps?: boolean; byteChannels?: boolean } = {},
 ): NodeStyle => {
-  const visibleFills = resolveLinkedFills(genome, node).filter(
-    (fill) => !isRecord(fill) || fill.visible !== false,
-  );
+  const shapeOnly = isShapeOnly(genome, node);
+  const visibleFills = shapeOnly
+    ? []
+    : resolveLinkedFills(genome, node).filter((fill) => !isRecord(fill) || fill.visible !== false);
   const fills =
-    markBitmaps && visibleFills.length === 0 && isUnslicedBitmap(node)
+    markBitmaps && !shapeOnly && visibleFills.length === 0 && isUnslicedBitmap(node)
       ? [{ type: "image" }]
       : visibleFills;
   const fillValues = fills
@@ -454,14 +500,15 @@ export const extractNodeStyle = (
     background,
     opacity,
     borderRadius: normalizeRadius(node.borderRadius ?? node.cornerRadius ?? node.radii),
-    borders: extractBorders(node, units, byteChannels),
-    effects: extractEffects(node, units, byteChannels),
+    borders: shapeOnly ? [] : extractBorders(node, units, byteChannels),
+    effects: shapeOnly ? [] : extractEffects(node, units, byteChannels),
     typography,
     ...(Object.keys(styleNames).length > 0 ? { styleNames } : {}),
     ...(Object.keys(transform).length > 0 ? { transform } : {}),
     visible: isNodeVisible(node),
     blendMode: readBlendMode(node),
     clipContent: typeof clipContent === "boolean" ? clipContent : null,
+    ...(isMask(node) ? { masksNext: countMasked(node, parent) } : {}),
     css: {},
   };
   style.css = {
@@ -618,12 +665,13 @@ export const styleToCss = (
     if (text.fontFamily) css.fontFamily = text.fontFamily;
     css.fontSize = cssLength(text.fontSize, units) ?? undefined;
     if (text.fontWeight !== null) css.fontWeight = String(text.fontWeight);
+    if (text.italic) css.fontStyle = "italic";
     css.lineHeight = lineHeightToCss(text, units);
     css.letterSpacing = cssLength(text.letterSpacing, units) ?? undefined;
     if (text.singleLine) css.whiteSpace = "nowrap";
     if (text.textAlign) css.textAlign = text.textAlign;
     if (text.decorationVerified && text.textDecoration && text.textDecoration !== "none") {
-      css.textDecoration = text.textDecoration;
+      css.textDecoration = decorationToCss(text.textDecoration);
     }
   }
 

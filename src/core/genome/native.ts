@@ -10,6 +10,7 @@ export interface NativeText {
   postScriptName?: string;
   fontSize?: number;
   fontWeight?: string | number;
+  italic?: true;
   lineHeight?: number;
   letterSpacing?: number;
   align?: string;
@@ -80,6 +81,7 @@ const toNativeText = (text: TypographyStyle, scale: number): NativeText => {
   if (text.postScriptName) output.postScriptName = text.postScriptName;
   if (fontSize !== null) output.fontSize = fontSize;
   if (text.fontWeight !== null) output.fontWeight = text.fontWeight;
+  if (text.italic) output.italic = true;
   if (lineHeight !== null) output.lineHeight = lineHeight;
   if (letterSpacing) output.letterSpacing = letterSpacing;
   if (text.textAlign) output.align = text.textAlign;

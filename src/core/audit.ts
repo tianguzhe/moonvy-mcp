@@ -53,12 +53,18 @@ const OVERFLOW_RATIO = 1.15;
 const FULL_WIDTH_RE =
   /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]|\p{Extended_Pictographic}/u;
 
+/** 在比例字体中明显比其他字符窄的标点和字母。 */
+const NARROW_RE = /[\s.,:;'"`!|()[\]{}/\\ijlftrI1-]/;
+
 /**
  * 单行文字宽度的下限（em）。全角字符在各字体中基本都是 1em；西文字宽随字体差异很大，
  * 按常见字体的平均值估算会把窄体字（如 Akrobat）大量误报，因此只取窄体字也能达到的宽度。
  */
 const minimumWidth = (text: string): number =>
-  [...text].reduce((total, char) => total + (FULL_WIDTH_RE.test(char) ? 1 : 0.3), 0);
+  [...text].reduce((total, char) => {
+    if (FULL_WIDTH_RE.test(char)) return total + 1;
+    return total + (NARROW_RE.test(char) ? 0.15 : 0.3);
+  }, 0);
 
 export const auditDesign = (
   design: DesignData,

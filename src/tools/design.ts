@@ -81,6 +81,9 @@ const COMMON_NOTES = [
   "Prefer the returned exact values over visual guessing.",
   "relativeX/relativeY are relative to the parent layer; `coordinateSpace` tells whether they were already local.",
   "Spacing tokens are inferred from parent padding and positive gaps between siblings.",
+  "masksNext marks a mask: its shape and radius clip that many of the visible layers after it in the same children list, and 0 means none. Wrap those layers in a container with the mask's bounds, borderRadius and overflow hidden. Draw a mask itself only when it has a background or fills of its own.",
+  "segments carry the style of each text run and override the node's own text style; textDecoration and italic appear only on the runs that have them. paragraphSpacing is extra space between paragraphs, which are separated by line breaks in text: render each one as its own block.",
+  "An exported slice already contains the layer's fill, border, shadow and opacity: use either the image or the style, never both. When a parent has opacity below 1, check the exported image first, because it may already include that opacity too.",
   "Nodes with hasSlice have exportable artwork: use moonvy_export_slices for icons and illustrations, but build plain shapes in code when the style already describes them (solid or gradient fill, radius, no images). Use moonvy_download_asset for snapshots and image fills.",
   "missingImages lists pictures (image:unknown) and icons whose original source is unavailable because they were not marked as slices. Never make a lookalike or turn a screenshot into a replacement asset: no CSS drawing, hand-written SVG, emoji, icon library, generated image or copied screenshot. snapshotAvailable only means a rendered Moonvy snapshot exists for visual comparison; it does not make the original asset available. Leave an empty box of the same size in the implementation, call moonvy_record_missing_images with the project root as workspaceDir, and list the gaps so the UI designer can supply them. Icon detection relies on layer names: if the screenshot shows artwork that is neither hasSlice nor listed, pass its layer ID in nodeIds.",
   "transform (rotate, flipH, flipV) is the raw design value and is not applied to the style. rotate is clockwise degrees around the top left corner of the layer, not its center.",
@@ -210,10 +213,10 @@ export const registerDesignTools: ToolModule = (server, context) => {
     tool(async ({ url, frameId, nodeId, maxNodes, includeHidden, maxChars }) => {
       const { reader } = await loadDesign(context, url);
       const flat = reader.flatten({ frameId, nodeId, maxNodes, includeHidden });
-      const { items } = takeWithinBudget(flat.nodes, maxChars);
-      return items.length === flat.nodes.length
-        ? flat
-        : { ...flat, nodes: items, truncated: true, truncatedBy: "maxChars" };
+      const cut = { ...flat, truncated: true, truncatedBy: "maxChars" };
+      const summaryChars = JSON.stringify({ ...cut, nodes: [] }).length;
+      const { items } = takeWithinBudget(flat.nodes, maxChars - summaryChars);
+      return items.length === flat.nodes.length ? flat : { ...cut, nodes: items };
     }),
   );
 
