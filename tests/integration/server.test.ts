@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -714,7 +714,11 @@ describe("asset tools over MCP", () => {
     expect(await call("moonvy_get_ui_spec")).toMatchObject({
       codeComponents: [{ name: "video/play", import: "@/components/VideoIcon" }],
       unmappedComponents: [],
+      missingImagesFile: { count: 1 },
     });
+    expect(
+      JSON.parse(await readFile(join(workspaceDir, ".moonvy-mcp/missing-images.json"), "utf8")),
+    ).toMatchObject({ designs: { f: { images: [{ snapshotAvailable: true }] } } });
 
     expect(await call("moonvy_diff_design")).toMatchObject({ status: "baseline_created" });
     // 缓存仍在有效期内，也必须读到新版本。

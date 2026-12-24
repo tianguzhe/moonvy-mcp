@@ -105,7 +105,7 @@ Web 页面默认只绑定 `127.0.0.1`，只提供本机只读运维信息，不�
    - 再把区块的图层 ID 作为 `nodeId` 传给 `moonvy_get_ui_spec` 精读，逐块实现；需要放大看时用 `moonvy_get_screenshot`。
    - 以返回的精确值为准，别靠看图猜；容器带 `layout` 时按行列、间距和内边距实现，不要照抄绝对坐标；真实颜色常在子节点 `bg`/`text`/`Path` 上。
 4. 切图：`moonvy_list_slices` → `moonvy_export_slices`。倍率相对逻辑尺寸，2x 稿里 28px 的图标在 `scales: [1]` 下为 14px。
-5. 缺图跟进：不自制近似图。`moonvy_get_ui_spec` 会在 `missingImages` 列出没有源文件的图片和图标，代码中只留同尺寸空位，用 `moonvy_record_missing_images` 记录后交给 UI 处理；图标按图层名识别，遗漏的用 `nodeIds` 补充；设计师标为切图并重新上传后再次运行，该设计稿的记录会自动移除（缓存 5 分钟，可先 `moonvy_clear_cache`）。
+5. 缺图跟进：不自制近似图，也不把渲染快照当作源文件。`moonvy_get_ui_spec` 会在 `missingImages` 列出没有源文件的图片和图标，传入 `workspaceDir` 时自动更新 `<workspaceDir>/.moonvy-mcp/missing-images.json`；代码中只留同尺寸空位，快照只用于视觉对照；也可用 `moonvy_record_missing_images` 显式记录；图标按图层名识别，遗漏的用 `nodeIds` 补充；设计师标为切图并重新上传后再次运行，该设计稿的记录会自动移除（缓存 5 分钟，可先 `moonvy_clear_cache`）。
 6. 复用组件：给 `moonvy_get_ui_spec` / `moonvy_get_tree` 传 `workspaceDir`，按 `.moonvy-mcp/components.json` 返回 `codeComponents`，见下文。
 7. 设计稿更新：实现完成后调用 `moonvy_diff_design` 保存基准；设计师重新上传后再次调用，只改有变化的部分，完成后传 `saveBaseline: true` 更新基准。
 8. 全量读取：`moonvy_get_folder_layers` 扫描整个文件夹；默认最多返回 2000 个图层，可用 `maxTotalNodes` 调整，并发最多 8。

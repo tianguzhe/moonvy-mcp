@@ -15,6 +15,8 @@ export interface Screenshot {
   exact: boolean;
   /** 从祖先图层的快照中裁剪得到，会包含与之重叠的其他图层。 */
   cropped?: true;
+  /** 明确返回的是图层本身、祖先裁剪，还是完整祖先/文件预览。 */
+  renderedScope: "node" | "ancestor-crop" | "ancestor-full" | "file-preview";
   width: number;
   height: number;
   mimeType: "image/jpeg";
@@ -106,6 +108,14 @@ export const getScreenshot = async (
       sourceNodeId: asset.ownerId,
       exact: isOwn || located?.complete === true,
       ...(located ? { cropped: true as const } : {}),
+      renderedScope:
+        asset.ownerId === null
+          ? "file-preview"
+          : isOwn
+            ? "node"
+            : located
+              ? "ancestor-crop"
+              : "ancestor-full",
       width: info.width,
       height: info.height,
       mimeType: "image/jpeg",

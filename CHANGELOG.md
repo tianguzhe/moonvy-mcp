@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 缺图响应增加 `sourceAvailable`、`snapshotAvailable`、`snapshotSourceNodeId` 和 `snapshotScope`，明确区分原始资源缺失与可用于视觉对照的渲染快照；快照不会被当作源资源
+- `moonvy_get_screenshot` 增加 `renderedScope`，明确返回图层本身、祖先裁剪、完整祖先或文件预览；`moonvy_get_design` 增加 `previewAsset` 下载提示
+- `moonvy_get_ui_spec` 传入 `workspaceDir` 时默认自动更新 `.moonvy-mcp/missing-images.json`，可用 `recordMissingImages: false` 关闭
 - 新增可选本地 Web 控制台：`bun dist/index.js --web`，默认访问 `http://127.0.0.1:8787`，与 stdio MCP 共用缓存并展示运行状态和缓存遥测；默认只监听本机，启动后在 stderr 打印访问地址并打开默认浏览器，可用 `--no-open` 关闭自动打开
 - 目录列表增加 30 秒短 TTL 缓存和并发请求去重，连续读取文件夹时减少重复 BFS API 请求；`moonvy_clear_cache` 会同时清除目录缓存
 - 新增 `moonvy_cache_stats`，可直接验证设计缓存和目录缓存的命中率与并发请求去重

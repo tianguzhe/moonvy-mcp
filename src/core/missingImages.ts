@@ -7,6 +7,7 @@ import type { DesignData, GenomeNode } from "../types/moonvy";
 import type { LayerTreeNode, ScopeOptions } from "../types/style";
 import { asRecord, isRecord, stringify } from "../utils/record";
 import { redact } from "../utils/redact";
+import { resolveAssetSource } from "./assets";
 import { workspaceDataDir } from "./catalog";
 import { inferContainerFlow } from "./genome/flow";
 import { getRect } from "./genome/layout";
@@ -22,6 +23,14 @@ export interface MissingImage {
   kind: "image" | "icon" | "reported";
   width: number;
   height: number;
+  /** 原始图片源仍然不可用；该字段只在带 design 上下文的响应中返回。 */
+  sourceAvailable?: false;
+  /** 是否有月维渲染快照可用于视觉参考，不代表可以当作原始资源使用。 */
+  snapshotAvailable?: boolean;
+  /** 提供快照的图层 ID，通常是包含该缺图的祖先画板。 */
+  snapshotSourceNodeId?: string;
+  /** 快照来自当前图层还是祖先图层。 */
+  snapshotScope?: "node" | "ancestor";
 }
 
 export interface MissingImagesEntry {
@@ -60,8 +69,9 @@ interface Artwork {
  * 图标取只含图形的最外层分组，避免把一个图标拆成多条路径记录。
  */
 export const findMissingImages = (
-  reader: Pick<GenomeReader, "buildTree">,
+  reader: Pick<GenomeReader, "buildTree" | "findNode">,
   scope: ScopeOptions = {},
+  design?: Pick<DesignData, "genome" | "node">,
 ): { images: MissingImage[]; truncated: boolean } => {
   const { tree, truncated } = reader.buildTree({
     ...scope,
@@ -123,7 +133,28 @@ export const findMissingImages = (
     for (const child of node.children ?? []) visit(child, path, false);
   };
   for (const page of tree) visit(page, [], true);
-  return { images, truncated };
+  if (!design) return { images, truncated };
+  const annotated = images.map((image) => {
+    try {
+      const snapshot = resolveAssetSource(design, image.nodeId, { type: "snapshot" }, reader);
+      const snapshotSourceNodeId = snapshot.ownerId ?? undefined;
+      return {
+        ...image,
+        sourceAvailable: false as const,
+        snapshotAvailable: true,
+        ...(snapshotSourceNodeId ? { snapshotSourceNodeId } : {}),
+        ...(snapshotSourceNodeId
+          ? {
+              snapshotScope:
+                snapshotSourceNodeId === image.nodeId ? ("node" as const) : ("ancestor" as const),
+            }
+          : {}),
+      };
+    } catch {
+      return { ...image, sourceAvailable: false as const, snapshotAvailable: false };
+    }
+  });
+  return { images: annotated, truncated };
 };
 
 const isSliced = (node: GenomeNode): boolean => Object.keys(asRecord(node.slices)).length > 0;
@@ -188,13 +219,13 @@ let writeQueue: Promise<unknown> = Promise.resolve();
  */
 export const recordMissingImages = async (
   workspaceDir: string,
-  design: Pick<DesignData, "ids" | "node">,
+  design: Pick<DesignData, "ids" | "node" | "genome">,
   reader: Pick<GenomeReader, "buildTree" | "findNode">,
   nodeIds: readonly string[] = [],
 ): Promise<{ path: string; count: number; images: MissingImage[]; truncated: boolean }> => {
   const dir = workspaceDataDir(workspaceDir);
   const path = join(dir, FILENAME);
-  const { images: detected, truncated } = findMissingImages(reader);
+  const { images: detected, truncated } = findMissingImages(reader, {}, design);
   const reported = nodeIds.map((nodeId) => describeReported(nodeId, reader));
   let images: MissingImage[] = [];
   const id = stringify(design.ids.fileId ?? design.ids.dirId);

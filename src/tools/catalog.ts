@@ -141,7 +141,7 @@ export const registerCatalogTools: ToolModule = (server, context) => {
     {
       title: "Record Moonvy images without a source file",
       description:
-        "Record every picture (image:unknown) and vector icon that was not marked as a slice in <workspaceDir>/.moonvy-mcp/missing-images.json, so the UI designer can supply them. Icons are detected by layer name; pass nodeIds for any the detection missed. Never substitute a lookalike. Re-running replaces this design's entry and removes it once every picture is available.",
+        "Record every picture (image:unknown) and vector icon that was not marked as a slice in <workspaceDir>/.moonvy-mcp/missing-images.json, so the UI designer can supply the original assets. Icons are detected by layer name; pass nodeIds for any the detection missed. Never substitute a lookalike or a rendered snapshot. Re-running replaces this design's entry and removes it once every picture is available.",
       inputSchema: {
         url: designUrlSchema,
         workspaceDir: workspaceDirSchema,

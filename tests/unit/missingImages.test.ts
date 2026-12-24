@@ -31,6 +31,7 @@ const design = (id: string) => ({
     cleanUrl: `https://moonvy.com/project/p/d/${id}`,
   },
   node: { name: `Design ${id}` },
+  genome: sketchGenome,
 });
 const reader = createGenomeReader(sketchGenome, DEFAULT_UNIT_CONFIG);
 const complete = createGenomeReader({ pages: [{ id: "1:1" }] }, DEFAULT_UNIT_CONFIG);
@@ -54,6 +55,19 @@ describe("recordMissingImages", () => {
         ],
       },
     });
+  });
+
+  it("marks a rendered snapshot as visual reference without treating it as a source", () => {
+    const result = findMissingImages(reader, {}, { genome: sketchGenome, node: {} });
+    expect(result.images).toMatchObject([
+      {
+        nodeId: SKETCH_IDS.cover,
+        sourceAvailable: false,
+        snapshotAvailable: true,
+        snapshotSourceNodeId: SKETCH_IDS.board,
+        snapshotScope: "ancestor",
+      },
+    ]);
   });
 
   it("keeps every design when recorded in parallel", async () => {

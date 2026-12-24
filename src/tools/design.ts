@@ -5,7 +5,10 @@ import { OUTLINE_LIMITS, SCREENSHOT_DIMENSION, TRAVERSAL_LIMITS } from "../const
 import { compactTree } from "../core/genome/compact";
 import { formatOutline } from "../core/genome/format";
 import type { GenomeReader } from "../core/genome/reader";
-import { findMissingImages } from "../core/missingImages";
+import {
+  findMissingImages,
+  recordMissingImages as writeMissingImages,
+} from "../core/missingImages";
 import { getScreenshot } from "../core/screenshot";
 import { toErrorMessage } from "../errors";
 import type { DesignData } from "../types/moonvy";
@@ -79,7 +82,7 @@ const COMMON_NOTES = [
   "relativeX/relativeY are relative to the parent layer; `coordinateSpace` tells whether they were already local.",
   "Spacing tokens are inferred from parent padding and positive gaps between siblings.",
   "Nodes with hasSlice have exportable artwork: use moonvy_export_slices for icons and illustrations, but build plain shapes in code when the style already describes them (solid or gradient fill, radius, no images). Use moonvy_download_asset for snapshots and image fills.",
-  "missingImages lists pictures (image:unknown) and icons that have no source file because they were not marked as slices. Never make a lookalike: no CSS drawing, hand-written SVG, emoji, icon library, generated image, screenshot crop or similar project icon. Leave an empty box of the same size, call moonvy_record_missing_images with the project root as workspaceDir, and list the gaps in your reply so the UI designer can supply them. Icon detection relies on layer names: if the screenshot shows artwork that is neither hasSlice nor listed, pass its layer ID in nodeIds.",
+  "missingImages lists pictures (image:unknown) and icons whose original source is unavailable because they were not marked as slices. Never make a lookalike or turn a screenshot into a replacement asset: no CSS drawing, hand-written SVG, emoji, icon library, generated image or copied screenshot. snapshotAvailable only means a rendered Moonvy snapshot exists for visual comparison; it does not make the original asset available. Leave an empty box of the same size in the implementation, call moonvy_record_missing_images with the project root as workspaceDir, and list the gaps so the UI designer can supply them. Icon detection relies on layer names: if the screenshot shows artwork that is neither hasSlice nor listed, pass its layer ID in nodeIds.",
   "transform (rotate, flipH, flipV) is the raw design value and is not applied to the style. rotate is clockwise degrees around the top left corner of the layer, not its center.",
   "Letter case may be wrong: an uppercase transform set in the design tool is not exported, so text can read Special Gift while the design shows SPECIAL GIFT. Check moonvy_get_screenshot for headings and buttons.",
   "unverifiedDecoration marks a text decoration that Sketch designs often report wrongly: it may be a strikethrough (such as an old price) or not exist at all. Draw nothing unless moonvy_get_screenshot shows it.",
@@ -111,11 +114,29 @@ export const registerDesignTools: ToolModule = (server, context) => {
       // 多个画板时预览图与坐标没有固定的换算关系。
       const scale = frames.length === 1 && frame?.width ? roundTo(width / frame.width, 4) : null;
       return {
-        info: { screenshot: { width, height, scale } },
+        info: {
+          screenshot: { width, height, scale },
+          previewAsset: {
+            available: true,
+            type: "snapshot",
+            nodeId: fileId,
+            downloadWith: "moonvy_download_asset",
+          },
+        },
         image: { type: "image", data: data.toString("base64"), mimeType },
       };
     } catch (error) {
-      return { info: { screenshotError: redactSecrets(toErrorMessage(error)) } };
+      return {
+        info: {
+          screenshotError: redactSecrets(toErrorMessage(error)),
+          previewAsset: {
+            available: false,
+            type: "snapshot",
+            nodeId: fileId,
+            downloadWith: "moonvy_download_asset",
+          },
+        },
+      };
     }
   };
 
@@ -124,7 +145,7 @@ export const registerDesignTools: ToolModule = (server, context) => {
     {
       title: "Get Moonvy design overview",
       description:
-        'Start here for any design URL. Returns the metadata (title, version, frame IDs and sizes), an outline of layer names, and a picture of the whole design. IDs may be shortened; every tool accepts them as they are. Outline lines are [type] "name" #id x,y WxH in source px from the artboard\'s top left; multiply by screenshot.scale to find them in the picture. Pick the sections you need, then pass their IDs as nodeId to moonvy_get_ui_spec.',
+        'Start here for any design URL. Returns the metadata (title, version, frame IDs and sizes), an outline of layer names, and a picture of the whole design. IDs may be shortened; every tool accepts them as they are. Outline lines are [type] "name" #id x,y WxH in source px from the artboard\'s top left; multiply by screenshot.scale to find them in the picture. previewAsset describes how to download the same rendered preview if the image block is not convenient. Pick the sections you need, then pass their IDs as nodeId to moonvy_get_ui_spec.',
       inputSchema: {
         url: designUrlSchema,
         overview: z
@@ -323,8 +344,14 @@ export const registerDesignTools: ToolModule = (server, context) => {
           .describe(
             "Include implementationNotes. They never change for a platform: pass false once you have read them in this conversation.",
           ),
+        recordMissingImages: z
+          .boolean()
+          .default(true)
+          .describe(
+            "When workspaceDir is provided, update <workspaceDir>/.moonvy-mcp/missing-images.json automatically (default true). Set false to keep this call read-only.",
+          ),
       },
-      annotations: { readOnlyHint: true, idempotentHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
     textTool(
       async ({
@@ -340,15 +367,19 @@ export const registerDesignTools: ToolModule = (server, context) => {
         maxChars,
         workspaceDir,
         includeNotes,
+        recordMissingImages,
       }) => {
         const { design, reader } = await loadDesign(context, url, platform);
-        const missingImages = findMissingImages(reader, { frameId, nodeId }).images.map(
-          ({ nodeId: id, name, kind }) => ({
+        const missingImages = findMissingImages(reader, { frameId, nodeId }, design).images.map(
+          ({ nodeId: id, ...image }) => ({
+            ...image,
             nodeId: format === "tree" ? reader.shortId(id) : id,
-            name,
-            kind,
           }),
         );
+        const missingImagesFile =
+          workspaceDir && recordMissingImages
+            ? await writeMissingImages(workspaceDir, design, reader)
+            : undefined;
         // 频次与取值列表重复，需要时由 moonvy_extract_tokens 提供。
         const {
           colorCounts: _colors,
@@ -365,6 +396,15 @@ export const registerDesignTools: ToolModule = (server, context) => {
             design: reader.extractDesignMeta(design.node),
             tokens,
             ...(missingImages.length > 0 ? { missingImages } : {}),
+            ...(missingImagesFile
+              ? {
+                  missingImagesFile: {
+                    path: missingImagesFile.path,
+                    count: missingImagesFile.count,
+                    truncated: missingImagesFile.truncated,
+                  },
+                }
+              : {}),
             ...(includeNotes
               ? { implementationNotes: notesFor(platform ?? context.defaultPlatform) }
               : {}),

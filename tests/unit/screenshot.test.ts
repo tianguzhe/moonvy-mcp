@@ -50,7 +50,12 @@ const shoot = async (nodeId: string, { snapshot = [200, 400] }: { snapshot?: num
 describe("getScreenshot", () => {
   it("crops the ancestor snapshot to the requested layer at full resolution", async () => {
     const shot = await shoot("red");
-    expect(shot).toMatchObject({ sourceNodeId: "board", exact: true, cropped: true });
+    expect(shot).toMatchObject({
+      sourceNodeId: "board",
+      exact: true,
+      cropped: true,
+      renderedScope: "ancestor-crop",
+    });
     expect([shot.width, shot.height]).toEqual([60, 40]);
     const { channels } = await sharp(shot.data).stats();
     expect(channels[0]?.mean).toBeGreaterThan(240);
@@ -65,7 +70,12 @@ describe("getScreenshot", () => {
   it("returns the whole snapshot when the position in it is unknown", async () => {
     for (const id of ["outside", "tilted"]) {
       const shot = await shoot(id);
-      expect(shot).toMatchObject({ exact: false, width: 200, height: 400 });
+      expect(shot).toMatchObject({
+        exact: false,
+        width: 200,
+        height: 400,
+        renderedScope: "ancestor-full",
+      });
       expect(shot).not.toHaveProperty("cropped");
     }
     // 快照比例与画板不符，无法换算坐标。
@@ -77,7 +87,12 @@ describe("getScreenshot", () => {
 
   it("returns a layer's own snapshot untouched", async () => {
     const shot = await shoot("board");
-    expect(shot).toMatchObject({ exact: true, width: 200, height: 400 });
+    expect(shot).toMatchObject({
+      exact: true,
+      width: 200,
+      height: 400,
+      renderedScope: "node",
+    });
     expect(shot).not.toHaveProperty("cropped");
   });
 });
