@@ -34,19 +34,35 @@ export interface AssetCacheStats {
   hits: number;
   misses: number;
   inflightDedupes: number;
+  requests: number;
+  errors: number;
+  averageLatencyMs: number | null;
+  lastLatencyMs: number | null;
+  lastActivityAt: string | null;
 }
 
 export interface AssetCache {
   get: (url: string) => BytesResponse | undefined;
   set: (url: string, response: BytesResponse) => void;
   recordInflightDedupe: () => void;
+  recordRequest: () => number;
+  recordResult: (startedAt: number, failed: boolean) => void;
   clear: () => void;
   stats: () => AssetCacheStats;
 }
 
 export const createAssetCache = (ttlMs: number, maxEntries = 16): AssetCache => {
   const cache: TtlCache<string, BytesResponse> = createTtlCache({ ttlMs, maxEntries });
-  const metrics = { hits: 0, misses: 0, inflightDedupes: 0 };
+  const metrics = {
+    hits: 0,
+    misses: 0,
+    inflightDedupes: 0,
+    requests: 0,
+    errors: 0,
+    totalLatencyMs: 0,
+    lastLatencyMs: null as number | null,
+    lastActivityAt: null as string | null,
+  };
   return {
     get: (url) => {
       const value = cache.get(url);
@@ -60,8 +76,33 @@ export const createAssetCache = (ttlMs: number, maxEntries = 16): AssetCache => 
     recordInflightDedupe: () => {
       metrics.inflightDedupes += 1;
     },
+    recordRequest: () => {
+      const startedAt = Date.now();
+      metrics.requests += 1;
+      metrics.lastActivityAt = new Date(startedAt).toISOString();
+      return startedAt;
+    },
+    recordResult: (startedAt, failed) => {
+      const duration = Math.max(0, Date.now() - startedAt);
+      metrics.totalLatencyMs += duration;
+      metrics.lastLatencyMs = duration;
+      if (failed) metrics.errors += 1;
+    },
     clear: () => cache.clear(),
-    stats: () => ({ entries: cache.size, ...metrics }),
+    stats: () => ({
+      entries: cache.size,
+      hits: metrics.hits,
+      misses: metrics.misses,
+      inflightDedupes: metrics.inflightDedupes,
+      requests: metrics.requests,
+      errors: metrics.errors,
+      averageLatencyMs:
+        metrics.requests === 0
+          ? null
+          : Number((metrics.totalLatencyMs / metrics.requests).toFixed(2)),
+      lastLatencyMs: metrics.lastLatencyMs,
+      lastActivityAt: metrics.lastActivityAt,
+    }),
   };
 };
 
@@ -260,31 +301,40 @@ export const fetchAsset = async (
   assetCache?: AssetCache,
   assetInflight?: Map<string, Promise<BytesResponse>>,
 ): Promise<BytesResponse> => {
-  assertAllowedDownloadUrl(url);
-  const cached = assetCache?.get(url);
-  if (cached) return cached;
-  const pending = assetInflight?.get(url);
-  if (pending) {
-    assetCache?.recordInflightDedupe();
-    return pending;
-  }
-  const load = requestBytes(
-    url,
-    {
-      timeoutMs: DOWNLOAD_TIMEOUT_MS,
-      stallMs: DOWNLOAD_STALL_MS,
-      maxBytes: MAX_ASSET_BYTES,
-      label: "Asset download",
-    },
-    fetchImpl,
-  );
-  assetInflight?.set(url, load);
+  const startedAt = assetCache?.recordRequest();
+  let failed = false;
   try {
-    const response = await load;
-    assetCache?.set(url, response);
-    return response;
+    assertAllowedDownloadUrl(url);
+    const cached = assetCache?.get(url);
+    if (cached) return cached;
+    const pending = assetInflight?.get(url);
+    if (pending) {
+      assetCache?.recordInflightDedupe();
+      return pending;
+    }
+    const load = requestBytes(
+      url,
+      {
+        timeoutMs: DOWNLOAD_TIMEOUT_MS,
+        stallMs: DOWNLOAD_STALL_MS,
+        maxBytes: MAX_ASSET_BYTES,
+        label: "Asset download",
+      },
+      fetchImpl,
+    );
+    assetInflight?.set(url, load);
+    try {
+      const response = await load;
+      assetCache?.set(url, response);
+      return response;
+    } finally {
+      if (assetInflight?.get(url) === load) assetInflight.delete(url);
+    }
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
-    if (assetInflight?.get(url) === load) assetInflight.delete(url);
+    if (startedAt !== undefined) assetCache?.recordResult(startedAt, failed);
   }
 };
 

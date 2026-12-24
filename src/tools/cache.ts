@@ -8,7 +8,7 @@ export const registerCacheTools: ToolModule = (server, { client, assetCache }) =
     {
       title: "Get Moonvy cache statistics",
       description:
-        "Return current in-memory design, directory and asset cache entries plus cumulative hits, misses and concurrent request deduplication counts since server start. No design data or credentials are returned.",
+        "Return current in-memory design, directory and asset cache entries plus cumulative hits, misses, concurrent request deduplication, errors and latency since server start. No design data or credentials are returned.",
       inputSchema: {},
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },

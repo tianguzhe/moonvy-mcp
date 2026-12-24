@@ -167,6 +167,21 @@ describe("getDesignData", () => {
       code: "NOT_FOUND",
     });
   });
+
+  it("records request latency and parse errors in cache telemetry", async () => {
+    const { fetch } = moonvyFetch();
+    const client = createMoonvyClient({ ...deps(fetch), now: () => 1_000 });
+    await expect(client.getDesignData("not-a-moonvy-url")).rejects.toMatchObject({
+      code: "INVALID_URL",
+    });
+    expect(client.getCacheStats().design).toMatchObject({
+      requests: 1,
+      errors: 1,
+      averageLatencyMs: 0,
+      lastLatencyMs: 0,
+      lastActivityAt: new Date(1_000).toISOString(),
+    });
+  });
 });
 
 describe("parseGenome", () => {

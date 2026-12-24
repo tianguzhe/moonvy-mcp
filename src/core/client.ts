@@ -55,8 +55,21 @@ export interface MoonvyClient {
 }
 
 export interface CacheStats {
-  design: { entries: number; hits: number; misses: number; inflightDedupes: number };
-  listing: { entries: number; hits: number; misses: number; inflightDedupes: number };
+  design: CacheBucketStats;
+  listing: CacheBucketStats;
+}
+
+export interface CacheBucketStats {
+  entries: number;
+  hits: number;
+  misses: number;
+  hitRate: number | null;
+  inflightDedupes: number;
+  requests: number;
+  errors: number;
+  averageLatencyMs: number | null;
+  lastLatencyMs: number | null;
+  lastActivityAt: string | null;
 }
 
 /** 需要继续列出子节点的类型。 */
@@ -203,7 +216,16 @@ export const createMoonvyClient = ({
     now,
   });
   const designInflight = new Map<string, Promise<DesignData>>();
-  const designMetrics = { hits: 0, misses: 0, inflightDedupes: 0 };
+  const designMetrics = {
+    hits: 0,
+    misses: 0,
+    inflightDedupes: 0,
+    requests: 0,
+    errors: 0,
+    totalLatencyMs: 0,
+    lastLatencyMs: null as number | null,
+    lastActivityAt: null as string | null,
+  };
   // 目录变化频率高于设计文件，使用短 TTL，避免连续批量读取重复 BFS 请求。
   const listingCache: TtlCache<string, ProjectNodeListing> = createTtlCache<
     string,
@@ -214,7 +236,50 @@ export const createMoonvyClient = ({
     now,
   });
   const listingInflight = new Map<string, Promise<ProjectNodeListing>>();
-  const listingMetrics = { hits: 0, misses: 0, inflightDedupes: 0 };
+  const listingMetrics = {
+    hits: 0,
+    misses: 0,
+    inflightDedupes: 0,
+    requests: 0,
+    errors: 0,
+    totalLatencyMs: 0,
+    lastLatencyMs: null as number | null,
+    lastActivityAt: null as string | null,
+  };
+  const startMetric = (metrics: typeof designMetrics): number => {
+    metrics.requests += 1;
+    const startedAt = now();
+    metrics.lastActivityAt = new Date(startedAt).toISOString();
+    return startedAt;
+  };
+  const finishMetric = (
+    metrics: typeof designMetrics,
+    startedAt: number,
+    failed: boolean,
+  ): void => {
+    const duration = Math.max(0, now() - startedAt);
+    metrics.totalLatencyMs += duration;
+    metrics.lastLatencyMs = duration;
+    if (failed) metrics.errors += 1;
+  };
+  const statsFor = (size: number, metrics: typeof designMetrics): CacheBucketStats => ({
+    entries: size,
+    hits: metrics.hits,
+    misses: metrics.misses,
+    hitRate:
+      metrics.hits + metrics.misses === 0
+        ? null
+        : Number((metrics.hits / (metrics.hits + metrics.misses)).toFixed(4)),
+    inflightDedupes: metrics.inflightDedupes,
+    requests: metrics.requests,
+    errors: metrics.errors,
+    averageLatencyMs:
+      metrics.requests === 0
+        ? null
+        : Number((metrics.totalLatencyMs / metrics.requests).toFixed(2)),
+    lastLatencyMs: metrics.lastLatencyMs,
+    lastActivityAt: metrics.lastActivityAt,
+  });
 
   const requireToken = (): string => {
     if (!config.token) {
@@ -325,81 +390,98 @@ export const createMoonvyClient = ({
     url: string,
     options: ListingOptions = {},
   ): Promise<ProjectNodeListing> => {
-    const ids = parseMoonvyUrl(url);
-    const limit = Math.min(
-      toPositiveInteger(options.limit, LISTING_LIMITS.defaultLimit),
-      LISTING_LIMITS.hardMaxLimit,
-    );
-    const maxApiPages = Math.min(
-      toPositiveInteger(options.maxApiPages, LISTING_LIMITS.defaultMaxApiPages),
-      LISTING_LIMITS.hardMaxApiPages,
-    );
-    const cacheKey = `${ids.cleanUrl}|${limit}|${maxApiPages}`;
-    const cached = listingCache.get(cacheKey);
-    if (cached) {
-      listingMetrics.hits += 1;
-      return cached;
-    }
-    listingMetrics.misses += 1;
-    const pending = listingInflight.get(cacheKey);
-    if (pending) {
-      listingMetrics.inflightDedupes += 1;
-      return pending;
-    }
-    const load = fetchProjectNodes(url, { limit, maxApiPages });
-    listingInflight.set(cacheKey, load);
+    const startedAt = startMetric(listingMetrics);
+    let failed = false;
     try {
-      const listing = await load;
-      listingCache.set(cacheKey, listing);
-      return listing;
+      const ids = parseMoonvyUrl(url);
+      const limit = Math.min(
+        toPositiveInteger(options.limit, LISTING_LIMITS.defaultLimit),
+        LISTING_LIMITS.hardMaxLimit,
+      );
+      const maxApiPages = Math.min(
+        toPositiveInteger(options.maxApiPages, LISTING_LIMITS.defaultMaxApiPages),
+        LISTING_LIMITS.hardMaxApiPages,
+      );
+      const cacheKey = `${ids.cleanUrl}|${limit}|${maxApiPages}`;
+      const cached = listingCache.get(cacheKey);
+      if (cached) {
+        listingMetrics.hits += 1;
+        return cached;
+      }
+      listingMetrics.misses += 1;
+      const pending = listingInflight.get(cacheKey);
+      if (pending) {
+        listingMetrics.inflightDedupes += 1;
+        return pending;
+      }
+      const load = fetchProjectNodes(url, { limit, maxApiPages });
+      listingInflight.set(cacheKey, load);
+      try {
+        const listing = await load;
+        listingCache.set(cacheKey, listing);
+        return listing;
+      } finally {
+        if (listingInflight.get(cacheKey) === load) listingInflight.delete(cacheKey);
+      }
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
-      if (listingInflight.get(cacheKey) === load) listingInflight.delete(cacheKey);
+      finishMetric(listingMetrics, startedAt, failed);
     }
   };
 
   const getDesignData = async (url: string): Promise<DesignData> => {
-    const ids = parseMoonvyUrl(url);
-    const nodeId = ids.fileId ?? ids.dirId;
-    if (!nodeId) {
-      throw new MoonvyError(
-        "INVALID_URL",
-        "The URL points to a project root; a design file URL is required.",
-      );
-    }
-
-    const cacheKey = ids.cleanUrl;
-    const cached = designCache.get(cacheKey);
-    if (cached) {
-      designMetrics.hits += 1;
-      return cached;
-    }
-    designMetrics.misses += 1;
-    const pending = designInflight.get(cacheKey);
-    if (pending) {
-      designMetrics.inflightDedupes += 1;
-      return pending;
-    }
-
-    const load = (async (): Promise<DesignData> => {
-      const node = await fetchNodeFull(ids.projectId, nodeId);
-      const genomeUrl =
-        getString(asRecord(asRecord(asRecord(node.files).genome)).url) ??
-        getString(asRecord(asRecord(asRecord(node.file).genome)).url);
-      if (!genomeUrl) {
+    const startedAt = startMetric(designMetrics);
+    let failed = false;
+    try {
+      const ids = parseMoonvyUrl(url);
+      const nodeId = ids.fileId ?? ids.dirId;
+      if (!nodeId) {
         throw new MoonvyError(
-          "NOT_FOUND",
-          "The selected Moonvy node has no genome file. It may be a folder instead of a design file.",
+          "INVALID_URL",
+          "The URL points to a project root; a design file URL is required.",
         );
       }
-      const design = { ids, node, genome: await fetchGenome(genomeUrl) };
-      designCache.set(cacheKey, design);
-      return design;
-    })();
-    designInflight.set(cacheKey, load);
-    try {
-      return await load;
+
+      const cacheKey = ids.cleanUrl;
+      const cached = designCache.get(cacheKey);
+      if (cached) {
+        designMetrics.hits += 1;
+        return cached;
+      }
+      designMetrics.misses += 1;
+      const pending = designInflight.get(cacheKey);
+      if (pending) {
+        designMetrics.inflightDedupes += 1;
+        return pending;
+      }
+      const load = (async (): Promise<DesignData> => {
+        const node = await fetchNodeFull(ids.projectId, nodeId);
+        const genomeUrl =
+          getString(asRecord(asRecord(asRecord(node.files).genome)).url) ??
+          getString(asRecord(asRecord(asRecord(node.file).genome)).url);
+        if (!genomeUrl) {
+          throw new MoonvyError(
+            "NOT_FOUND",
+            "The selected Moonvy node has no genome file. It may be a folder instead of a design file.",
+          );
+        }
+        const design = { ids, node, genome: await fetchGenome(genomeUrl) };
+        designCache.set(cacheKey, design);
+        return design;
+      })();
+      designInflight.set(cacheKey, load);
+      try {
+        return await load;
+      } finally {
+        if (designInflight.get(cacheKey) === load) designInflight.delete(cacheKey);
+      }
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
-      if (designInflight.get(cacheKey) === load) designInflight.delete(cacheKey);
+      finishMetric(designMetrics, startedAt, failed);
     }
   };
 
@@ -415,8 +497,8 @@ export const createMoonvyClient = ({
       listingInflight.clear();
     },
     getCacheStats: () => ({
-      design: { entries: designCache.size, ...designMetrics },
-      listing: { entries: listingCache.size, ...listingMetrics },
+      design: statsFor(designCache.size, designMetrics),
+      listing: statsFor(listingCache.size, listingMetrics),
     }),
   };
 };

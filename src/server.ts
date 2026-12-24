@@ -78,7 +78,7 @@ export const createMcpRuntime = (deps: ServerDependencies): MoonvyRuntime => {
 export const createMcpServer = (deps: ServerDependencies): McpServer =>
   createMcpRuntime(deps).server;
 
-/** 以 stdio 连接并保留客户端引用，供可选 Web 控制台共享缓存。 */
+/** 以 stdio 连接并保留运行时引用。 */
 export const runStdioServerWithRuntime = async (
   deps: ServerDependencies,
 ): Promise<MoonvyRuntime> => {

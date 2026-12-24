@@ -64,6 +64,14 @@ describe("createAssetCache", () => {
     expect(cache.get("https://fs.moonvy.com/a")).toEqual(response);
     expect(cache.get("https://fs.moonvy.com/missing")).toBeUndefined();
     cache.recordInflightDedupe();
-    expect(cache.stats()).toMatchObject({ entries: 1, hits: 1, misses: 1, inflightDedupes: 1 });
+    expect(cache.stats()).toMatchObject({
+      entries: 1,
+      hits: 1,
+      misses: 1,
+      inflightDedupes: 1,
+      requests: 0,
+      errors: 0,
+      averageLatencyMs: null,
+    });
   });
 });
