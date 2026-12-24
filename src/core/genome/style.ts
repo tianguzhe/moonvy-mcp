@@ -310,7 +310,7 @@ const extractBorders = (
     const strokeFill =
       records(stroke.fills).find((fill) => fill.visible !== false) ?? stroke.fill ?? stroke;
     const width = roundTo(stroke.w ?? stroke.width ?? node.strokeWidth ?? node.borderWidth);
-    const color = fillToCss(strokeFill, byteChannels, getRect(node));
+    const { css: color, gradient } = normalizeFillDetail(strokeFill, byteChannels, getRect(node));
     const borderStyle = getString(
       stroke.style ?? (asArray(stroke.dash).length > 0 ? "dashed" : "solid"),
     );
@@ -329,6 +329,7 @@ const extractBorders = (
         style: borderStyle,
         ...(dash.length > 0 ? { dash } : {}),
         ...(cap && cap !== "none" ? { cap } : {}),
+        ...(gradient ? { gradient } : {}),
         // 简写只接受纯色；渐变和图片写进去会让整条声明失效。
         css:
           cssWidth !== null && color && borderStyle && !isGradient(color) && !isImage(color)

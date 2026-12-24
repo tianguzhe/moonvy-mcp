@@ -66,10 +66,10 @@ tool_timeout_sec = 180
 | `moonvy_get_ui_spec`           | 第二步：传 `nodeId` 精读一个区块，返回 tokens + 样式树 + 实现说明                      |
 | `moonvy_get_folder_layers`     | 一次读取整个项目或文件夹下的所有设计图层，受并发和总量限制                             |
 | `moonvy_list_slices`           | 列已标记切图及 variant                                                                 |
-| `moonvy_export_slices`         | 批量导出 png/jpeg/webp/avif/jxl/svg/pdf × 1/2/3x，不覆盖、逐项容错                     |
+| `moonvy_export_slices`         | 批量导出 png/jpeg/webp/avif/jxl/svg/pdf × 1/2/3x，不覆盖、相同内容不重复写入、逐项容错 |
 | `moonvy_download_asset`        | 下载切图/快照/图片填充/整文件，不覆盖、扩展名白名单                                    |
 | `moonvy_get_screenshot`        | 返回图层快照或整稿预览图，供模型直接查看                                               |
-| `moonvy_compare_screenshot`    | 将本地实现截图与 Moonvy 渲染预览做像素对比，列出差异最大的区域                         |
+| `moonvy_compare_screenshot`    | 将本地实现截图与 Moonvy 渲染预览做像素对比，列出差异最大的区域；缺图占位不计入差异     |
 | `moonvy_sync_project`          | 同步项目索引到 `<workspace>/.moonvy-mcp/catalog.json`                                  |
 | `moonvy_search_designs`        | 按名字/别名/标签搜索引（离线）                                                         |
 | `moonvy_get_tree_by_name`      | 按名字取样式树；重名返回候选，附文件夹、更新时间和尺寸                                 |
@@ -104,7 +104,7 @@ tool_timeout_sec = 180
    - 先用 `moonvy_get_design` 看图层名大纲和整图，选出要实现的区块；目录链接先用 `moonvy_list_pages` 按名字选稿。
    - 再把区块的图层 ID 作为 `nodeId` 传给 `moonvy_get_ui_spec` 精读，逐块实现；需要放大看时用 `moonvy_get_screenshot`。
    - 以返回的精确值为准，别靠看图猜；容器带 `layout` 时按行列、间距和内边距实现，不要照抄绝对坐标；真实颜色常在子节点 `bg`/`text`/`Path` 上。
-4. 切图：`moonvy_list_slices` → `moonvy_export_slices`。倍率相对逻辑尺寸，2x 稿里 28px 的图标在 `scales: [1]` 下为 14px。
+4. 切图：`moonvy_list_slices` → `moonvy_export_slices`。倍率相对逻辑尺寸，2x 稿里 28px 的图标在 `scales: [1]` 下为 14px。可分批导出不同倍率，同一图标会沿用原文件名。
 5. 缺图跟进：不自制近似图，也不把渲染快照当作源文件。`moonvy_get_ui_spec` 会在 `missingImages` 列出没有源文件的图片和图标，并明确返回 `sourceAvailable`、`sliceAvailable`、`snapshotAvailable`、`implementationAllowed` 与 `visualComparisonAllowed`；传入 `workspaceDir` 时自动更新 `<workspaceDir>/.moonvy-mcp/missing-images.json`；代码中用大红色块占位，快照只用于视觉对照；也可用 `moonvy_record_missing_images` 显式记录；图标按图层名识别，遗漏的用 `nodeIds` 补充；设计师标为切图并重新上传后再次运行，该设计稿的记录会自动移除。
 6. 复用组件：给 `moonvy_get_ui_spec` / `moonvy_get_tree` 传 `workspaceDir`，按 `.moonvy-mcp/components.json` 返回 `codeComponents`，见下文。
 7. 设计稿更新：实现完成后调用 `moonvy_diff_design` 保存基准；设计师重新上传后再次调用，只改有变化的部分，完成后传 `saveBaseline: true` 更新基准。
@@ -142,7 +142,7 @@ tool_timeout_sec = 180
 给设计稿工具传 `platform: "android"` 或 `"ios"`（或用 `MOONVY_PLATFORM` 设默认值），返回结构化样式而不是 CSS：
 
 - 位置、尺寸、圆角、阴影、字号等直接换算为 dp / pt，倍率读取设计稿自带的 `designRatio`；缺失时按 1x 处理，可用 `MOONVY_DESIGN_RATIO` 指定。
-- 渐变保留 `from` / `to` 控制点，可直接对应 SwiftUI 的 `startPoint` / `endPoint`；文字附带 iOS 所需的 `postScriptName`。
+- 渐变保留 `from` / `to` 控制点，可直接对应 SwiftUI 的 `startPoint` / `endPoint`；设计稿提供时，文字附带 iOS 所需的 `postScriptName`；`tokens.fonts` 汇总全部字体与字重。
 - `moonvy_export_slices` 在 Android 下写入 `drawable-xhdpi` 等目录并转换为合法资源名，在 iOS 下输出 `@2x` / `@3x`。
 
 ## 环境变量

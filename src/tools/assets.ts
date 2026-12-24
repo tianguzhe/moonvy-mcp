@@ -3,9 +3,10 @@ import { z } from "zod";
 import { SCREENSHOT_DIMENSION } from "../constants";
 import { downloadAsset } from "../core/assets";
 import { compareScreenshot } from "../core/compare";
+import { findMissingImages } from "../core/missingImages";
 import { getScreenshot } from "../core/screenshot";
 import { exportSlices, listSlices } from "../core/slices";
-import { loadAssetDesign, loadDesign, resolveAssetTarget } from "./load";
+import { loadAssetDesign, loadDesign, loadDesignIfPresent, resolveAssetTarget } from "./load";
 import { fail, ok, tool } from "./response";
 import {
   assetTypeSchema,
@@ -26,7 +27,7 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
     {
       title: "Compare implementation with Moonvy screenshot",
       description:
-        "Compare a local implementation screenshot with the rendered Moonvy preview. The screenshot is scaled to the design width without distortion. Returns similarity (share of matching pixels; height present in only one image counts as different), sameAspectRatio, and worstRegions: the areas that differ most, in comparedSize pixels. Pages with much empty space score high even when content is missing, so judge by worstRegions and look at both images. This is a first-pass check, not a semantic or per-element diff.",
+        "Compare a local implementation screenshot with the rendered Moonvy preview. The screenshot is scaled to the design width without distortion. Returns similarity (share of matching pixels; height present in only one image counts as different), placeholderRatio, sameAspectRatio, and worstRegions: the areas that differ most, in comparedSize pixels. Pages with much empty space score high even when content is missing, so judge by worstRegions and look at both images. Red placeholders drawn for missing artwork are left out: placeholderRatio is the share of the page they cover, and similarity describes only the rest (null when nothing is left). This is a first-pass check, not a semantic or per-element diff.",
       inputSchema: {
         url: designUrlSchema,
         nodeId: z
@@ -45,14 +46,25 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
     tool(async ({ url, nodeId, implementationImage, maxDimension }) => {
-      const { target } = resolveAssetTarget(context, url, nodeId);
-      const { design, reader } = await loadAssetDesign(context, url, target);
-      return compareScreenshot(design, target, implementationImage, maxDimension, {
-        reader,
-        fetchImpl: context.fetchImpl,
-        assetCache: context.assetCache,
-        assetInflight: context.assetInflight,
-      });
+      const { ids, target } = resolveAssetTarget(context, url, nodeId);
+      // 整稿对比也需要图层数据，才能知道哪些区域是缺图占位。
+      const whole =
+        target === (ids.fileId ?? ids.dirId) ? await loadDesignIfPresent(context, url) : null;
+      const { design, reader } = whole ?? (await loadAssetDesign(context, url, target));
+      const { images, unverified } = findMissingImages(reader);
+      return compareScreenshot(
+        design,
+        target,
+        implementationImage,
+        maxDimension,
+        {
+          reader,
+          fetchImpl: context.fetchImpl,
+          assetCache: context.assetCache,
+          assetInflight: context.assetInflight,
+        },
+        [...images, ...unverified].map((layer) => layer.nodeId),
+      );
     }),
   );
 
@@ -77,7 +89,7 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
     {
       title: "Batch export Moonvy slices",
       description:
-        "Export marked slices as PNG, JPEG, WebP, AVIF, JPEG XL, SVG and single-page PDF at the requested scales. Returns per-file paths, dimensions and status. layerFit appears when the image does not match the layer box (layerWidth x layerHeight, in the same pixels): never stretch it to the box. cropped is smaller, because the artboard edge cut it or only visible pixels were kept; overflow includes shadows outside the box. The offset is not in the data: find it in moonvy_get_screenshot, and report content cut off by the artboard as missing. Existing files are never overwritten; colliding names get a numeric suffix.",
+        "Export marked slices as PNG, JPEG, WebP, AVIF, JPEG XL, SVG and single-page PDF at the requested scales. Returns per-file paths, dimensions and status. layerFit appears when the image does not match the layer box (layerWidth x layerHeight, in the same pixels): never stretch it to the box. cropped is smaller, because the artboard edge cut it or only visible pixels were kept; overflow includes shadows outside the box. The offset is not in the data: find it in moonvy_get_screenshot, and report content cut off by the artboard as missing. Existing files are never overwritten: identical ones are reused with status unchanged, so scales can be added later under the same name, and a name taken by a different picture at any scale gets a numeric suffix.",
       inputSchema: {
         url: designUrlSchema,
         frameId: frameIdSchema,

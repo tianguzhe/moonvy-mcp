@@ -49,15 +49,13 @@ export const resolveAssetTarget = (
   return { ids, target };
 };
 
-/** 在链接指向的设计稿中查找图层；链接不是设计稿或图层不存在时返回 null。 */
-const findLayerDesign = async (
+/** 加载链接指向的设计稿；链接不是设计稿时返回 null。 */
+export const loadDesignIfPresent = async (
   context: Pick<ToolContext, "client" | "createReader">,
   url: string,
-  nodeId: string,
 ): Promise<{ design: DesignData; reader: GenomeReader } | null> => {
   try {
-    const loaded = await loadDesign(context, url);
-    return loaded.reader.findNode(nodeId) ? loaded : null;
+    return await loadDesign(context, url);
   } catch (error) {
     // 链接可能指向没有 genome 的源文件或目录，此时按文件 ID 处理。
     if (isMoonvyError(error) && (error.code === "NOT_FOUND" || error.code === "INVALID_URL")) {
@@ -75,13 +73,13 @@ export const loadAssetDesign = async (
   context: Pick<ToolContext, "client" | "createReader">,
   url: string,
   nodeId: string,
-): Promise<{ design: DesignData; reader: Pick<GenomeReader, "findNode"> }> => {
+): Promise<{ design: DesignData; reader: GenomeReader }> => {
   if (nodeId.includes(":")) return loadDesign(context, url);
 
   const ids = context.client.parseUrl(url);
   if (nodeId !== (ids.fileId ?? ids.dirId)) {
-    const layer = await findLayerDesign(context, url, nodeId);
-    if (layer) return layer;
+    const loaded = await loadDesignIfPresent(context, url);
+    if (loaded?.reader.findNode(nodeId)) return loaded;
   }
   const node = await context.client.fetchNodeFull(ids.projectId, nodeId);
   if (!node.id && !node.nodeId && Object.keys(node).length === 0) {

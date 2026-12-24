@@ -224,7 +224,57 @@ describe("MCP server", () => {
     const comparison = payload<Record<string, unknown>>(comparisonResult);
     expect(comparison).toHaveProperty("similarity");
     expect(comparison).toHaveProperty("renderedScope");
+    expect(comparison).toHaveProperty("placeholderRatio", 0);
     await client.close();
+  });
+
+  it("leaves missing-artwork placeholders out of whole-design comparisons", async () => {
+    const photo = { id: "9:1", name: "photo", type: "layer", rect: { x: 0, y: 0, w: 100, h: 60 } };
+    const genome = {
+      pages: [
+        {
+          id: "9:0",
+          type: "artboard",
+          rect: { x: 0, y: 0, w: 100, h: 100 },
+          children: [{ ...photo, fills: [{ type: "image" }] }],
+        },
+      ],
+    };
+    const decode = (url: string) => Buffer.from(url.split(",")[1] ?? "", "base64");
+    const preview = decode(await pngDataUrl(100, 100, "#ffffff"));
+    let hasGenome = true;
+    const connectDesign = () =>
+      connect((request) => {
+        if (request.url.startsWith("https://fs.moonvy.com/preview.png")) {
+          return new Response(preview, { headers: { "content-type": "image/png" } });
+        }
+        if (request.url === GENOME_URL && hasGenome) return jsonResponse(genome);
+        if (request.url === `${API}/anynode/get` && !hasGenome) {
+          return jsonResponse({ data: { node: { ...fileNode, files: {} } } });
+        }
+        return undefined;
+      });
+    const compare = async (client: Client, implementationImage: string) =>
+      payload<Record<string, unknown>>(
+        await client.callTool({
+          name: "moonvy_compare_screenshot",
+          arguments: { url: FILE_URL, implementationImage },
+        }),
+      );
+    const red = await pngDataUrl(100, 100, "#ff0000");
+
+    const client = await connectDesign();
+    // 画板全红，但只有上方 60% 是缺图；其余 40% 仍是真实差异。
+    const result = await compare(client, red);
+    expect(result.placeholderRatio).toBeCloseTo(0.6, 1);
+    expect(result.similarity).toBe(0);
+    await client.close();
+
+    // 没有图层数据的文件仍可比较，只是无法排除占位。
+    hasGenome = false;
+    const plain = await connectDesign();
+    expect(await compare(plain, red)).toMatchObject({ placeholderRatio: 0, similarity: 0 });
+    await plain.close();
   });
 
   it("keeps long lists in UI specs and audits within the character budget", async () => {
@@ -537,6 +587,25 @@ describe("MCP server", () => {
     const raised = JSON.parse(await call("moonvy_get_tree", { maxChars: 500_000 })) as object;
     expect(raised).toMatchObject({ nodeCount: 1_501, truncated: false });
     expect(raised).not.toHaveProperty("truncatedBy");
+    await client.close();
+  });
+
+  it("gives each platform only the notes that apply to it", async () => {
+    const client = await connect();
+    const notesOf = async (platform: string) =>
+      payload<{ implementationNotes: string[] }>(
+        await client.callTool({
+          name: "moonvy_get_ui_spec",
+          arguments: { url: FILE_URL, platform },
+        }),
+      ).implementationNotes.join("\n");
+    const [web, ios] = [await notesOf("web"), await notesOf("ios")];
+    // Web 页面按设计图宽度 1:1 显示，不随桌面窗口放大。
+    expect(web).toContain("min(100vw, 750px)");
+    expect(web).toContain("CSS border or outline cannot reproduce");
+    expect(ios).not.toContain("100vw");
+    expect(ios).not.toContain("CSS border or outline cannot reproduce");
+    for (const notes of [web, ios]) expect(notes).toContain("tokens.fonts");
     await client.close();
   });
 

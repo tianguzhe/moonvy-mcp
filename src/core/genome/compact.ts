@@ -70,6 +70,8 @@ export interface CompactNode {
   /** 仅在子图层明确构成行或列时返回。 */
   layout?: CompactLayout;
   hasSlice?: true;
+  /** 切图图片已包含的图层透明度，因此不写进 `css` / `style`；只有改用代码绘制时才需要应用。 */
+  sliceOpacity?: number;
   component?: string;
   /** 原始变换；已换算进 `css` 时省略，避免重复应用。 */
   transform?: JsonObject;
@@ -112,12 +114,14 @@ const isNative = (style: NodeStyle): boolean =>
   style.units.cssUnit === "dp" || style.units.cssUnit === "pt";
 
 /** 除位置和尺寸外的外观。`position` 对所有节点都是 absolute，由使用说明统一交代。 */
-const visualOf = (style: NodeStyle): object =>
-  isNative(style)
-    ? toNativeStyle(style)
-    : Object.fromEntries(
-        Object.entries(style.css).filter(([key]) => !GEOMETRY_KEYS.has(key) && key !== "position"),
-      );
+const visualOf = (style: NodeStyle, hasSlice: boolean): object => {
+  const visual = isNative(style) ? toNativeStyle(style) : style.css;
+  return Object.fromEntries(
+    Object.entries(visual).filter(
+      ([key]) => !GEOMETRY_KEYS.has(key) && key !== "position" && !(hasSlice && key === "opacity"),
+    ),
+  );
+};
 
 const geometryOf = (style: NodeStyle): Pick<CompactNode, "css" | "frame"> => {
   if (!isNative(style)) {
@@ -205,7 +209,7 @@ export const compactTree = ({ tree, ...summary }: LayerTree): CompactTree => {
   const uses = new Map<string, number>();
   const collect = (node: LayerTreeNode): void => {
     if (node.style) {
-      const visual = visualOf(node.style);
+      const visual = visualOf(node.style, node.hasSlice === true);
       const key = JSON.stringify(visual);
       visuals.set(node, { visual, key });
       uses.set(key, (uses.get(key) ?? 0) + 1);
@@ -236,6 +240,7 @@ export const compactTree = ({ tree, ...summary }: LayerTree): CompactTree => {
         output.style = visual;
       }
     }
+    if (node.hasSlice && style.opacity !== 1) output.sliceOpacity = style.opacity;
     if (!style.visible) output.hidden = true;
     if (style.styleNames) output.styleNames = style.styleNames;
     if (style.transform && (isNative(style) || !style.css.transform))

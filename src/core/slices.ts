@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import sharp, { type OutputInfo } from "sharp";
 
-import { RESERVED_FILENAME_RE } from "../constants";
+import { RESERVED_FILENAME_RE, SLICE_SCALES } from "../constants";
 import { isMoonvyError, MoonvyError } from "../errors";
 import type { DesignData, GenomeNode, SliceFormat, SliceScale } from "../types/moonvy";
 import type { Platform } from "../types/style";
@@ -62,7 +62,8 @@ export interface ExportSlicesOptions {
 
 export type LayerFit = "cropped" | "overflow" | "different";
 
-export type ExportStatus = "saved" | "skipped" | "failed";
+/** `unchanged`：磁盘上已有内容完全相同的文件，沿用而不重复写入。 */
+export type ExportStatus = "saved" | "unchanged" | "skipped" | "failed";
 
 export interface ExportFileResult {
   nodeId: string;
@@ -91,6 +92,7 @@ export interface ExportFileResult {
 export interface ExportSlicesResult {
   sliceCount: number;
   saved: number;
+  unchanged: number;
   skipped: number;
   failed: number;
   files: ExportFileResult[];
@@ -275,23 +277,64 @@ export const planExportJobs = (
     return format === "svg" ? [{ format, scale: null, suffix: ".svg" }, ...jobs] : jobs;
   });
 
-/** 选择不与已有文件重名的文件名，冲突时追加 `_1`、`_2`。 */
-export const reserveStem = (
+/** 会被系统当作同一个资源的文件；`format` 为 null 表示不由本工具生成。 */
+interface ResourceVariant {
+  format: SliceFormat | null;
+  scale: number | null;
+  /** 如 `@2x.png`；Android 另有 `directory`。 */
+  suffix: string;
+  directory?: string;
+}
+
+/**
+ * iOS and Android merge files that share a name into one resource, whichever density they were
+ * exported at. A name is therefore free only if no scale uses it, not just the requested ones:
+ * otherwise exporting 2x and 3x separately pairs two different icons under one name.
+ */
+const resourceVariants = (
+  platform: Platform,
+  formats: readonly SliceFormat[],
+): ResourceVariant[] => {
+  if (platform !== "android") return planExportJobs(formats, SLICE_SCALES);
+  const directories = [
+    { directory: "drawable", scale: null },
+    ...SLICE_SCALES.map((scale) => ({ directory: `drawable-${ANDROID_DENSITIES[scale]}`, scale })),
+  ];
+  return [
+    ...directories.flatMap(({ directory, scale }) =>
+      ["png", "jpeg", "webp", "jpg", "9.png", "xml"].map((extension) => ({
+        directory,
+        scale,
+        suffix: `.${extension}`,
+        format: scale === null ? null : (formats.find((format) => format === extension) ?? null),
+      })),
+    ),
+    ...(formats.includes("svg") ? [{ format: "svg" as const, scale: null, suffix: ".svg" }] : []),
+  ];
+};
+
+const relativePath = (stem: string, { directory, suffix }: ResourceVariant | ExportJob): string =>
+  `${directory ? `${directory}/` : ""}${stem}${suffix}`;
+
+/**
+ * 选择文件名并记入 `claimed`，冲突时追加 `_1`、`_2`。
+ * 磁盘上已有的同名文件全部通过 `isSame` 时沿用原名，这样补导其他倍率能与原图配对，重复导出也不会堆积副本。
+ */
+export const reserveStem = async (
   name: unknown,
-  suffixes: readonly string[],
-  used: Set<string>,
-): string => {
+  pathsOf: (stem: string) => string[],
+  { existing, claimed }: { existing: ReadonlySet<string>; claimed: Set<string> },
+  isSame: (stem: string) => Promise<boolean>,
+): Promise<string> => {
   const base = toSafeStem(name);
-  let stem = base;
-  for (
-    let index = 1;
-    suffixes.some((suffix) => used.has(`${stem}${suffix}`.toLowerCase()));
-    index += 1
-  ) {
-    stem = `${base}_${index}`;
+  for (let index = 0; ; index += 1) {
+    const stem = index === 0 ? base : `${base}_${index}`;
+    const paths = pathsOf(stem).map((path) => path.toLowerCase());
+    if (paths.some((path) => claimed.has(path))) continue;
+    if (paths.some((path) => existing.has(path)) && !(await isSame(stem))) continue;
+    for (const path of paths) claimed.add(path);
+    return stem;
   }
-  for (const suffix of suffixes) used.add(`${stem}${suffix}`.toLowerCase());
-  return stem;
 };
 
 const fetchSource = async (
@@ -393,7 +436,8 @@ const render = async (
     }
     case "pdf": {
       const { PDFDocument } = await import("pdf-lib");
-      const pdf = await PDFDocument.create();
+      // 默认会写入当前时间，使相同内容每次导出的字节都不同。
+      const pdf = await PDFDocument.create({ updateMetadata: false });
       const embedded = await pdf.embedPng(await resized.png().toBuffer());
       // 1pt = 1/72 英寸 = 0.75px。
       const page = pdf.addPage([(width / scale) * 0.75, (height / scale) * 0.75]);
@@ -468,44 +512,107 @@ export const exportSlices = async (
   const jobs =
     platform === "android" ? planAndroidJobs(formats, scales) : planExportJobs(formats, scales);
   const subdirectories = new Set(jobs.flatMap((job) => job.directory ?? []));
-  const suffixes = jobs.map((job) => job.suffix);
+  const variants = resourceVariants(platform, formats);
   // 根目录只解析一次真实路径，画板目录在其下创建。
   const root = await prepareDirectory(outputDir, false);
-  const directories = new Map<string, Set<string>>();
+  const directories = new Map<string, { existing: Set<string>; claimed: Set<string> }>();
   const groupByFrame = options.groupByFrame === true;
   // 同一次批量导出内复用相同哈希的源文件，避免重复下载相同资源。
   const sourceCache = new Map<string, Promise<SourceImage>>();
+  const loadSource = (source: SliceSource): Promise<SourceImage> => {
+    let pending = sourceCache.get(source.hash);
+    if (!pending) {
+      pending = fetchSource(
+        design,
+        source,
+        deps.fetchImpl ?? globalThis.fetch,
+        deps.assetCache,
+        deps.assetInflight,
+      );
+      sourceCache.set(source.hash, pending);
+    }
+    return pending;
+  };
 
-  // 文件名必须按顺序预留，之后才能并发下载和写入。
-  const plans: { slice: SliceInfo; folder: string; stem: string }[] = [];
+  /** 磁盘上的同名文件是否都是该切图对应倍率的导出结果。 */
+  const matchesDisk = async (
+    slice: SliceInfo,
+    folder: string,
+    stem: string,
+    existing: ReadonlySet<string>,
+  ): Promise<boolean> => {
+    for (const variant of variants) {
+      const path = relativePath(stem, variant);
+      if (!existing.has(path.toLowerCase())) continue;
+      const { format } = variant;
+      const scale = variant.scale ?? 1;
+      const source = format && selectSource(slice.sources, format, scale);
+      if (!format || !source) return false;
+      try {
+        const rendered = await render(await loadSource(source), source, format, scale);
+        if (!(await readFile(join(folder, path))).equals(rendered.data)) return false;
+      } catch {
+        // 无法确认是同一张图就换名字；下载或解码失败会在导出该切图时报告。
+        return false;
+      }
+    }
+    return true;
+  };
+
+  // 预留文件名时要逐个核对磁盘内容，先并发下载好，避免重复导出时一张张等待。
+  const sources = slices.flatMap((slice) =>
+    jobs.flatMap((job) => selectSource(slice.sources, job.format, job.scale ?? 1) ?? []),
+  );
+  // 下载失败在导出对应切图时逐个报告。
+  await mapConcurrent(sources, DOWNLOAD_CONCURRENCY, (source) =>
+    loadSource(source).catch(() => null),
+  );
+
+  // 文件名必须按顺序预留，之后才能并发写入。
+  const plans: {
+    slice: SliceInfo;
+    folder: string;
+    stem: string;
+    existing: ReadonlySet<string>;
+  }[] = [];
   for (const slice of slices) {
     const folder = groupByFrame
       ? join(root.path, `${toSafeStem(slice.frameName)}_${toSafeStem(slice.frameId)}`)
       : root.path;
-    let used = directories.get(folder);
-    if (!used) {
-      used = folder === root.path ? root.used : (await prepareDirectory(folder, true)).used;
-      // 各密度目录必须使用同一个名字，因此合并已占用的文件名。
-      for (const name of subdirectories) {
-        for (const file of (await prepareDirectory(join(folder, name), true)).used) used.add(file);
+    let names = directories.get(folder);
+    if (!names) {
+      const existing =
+        folder === root.path ? root.used : (await prepareDirectory(folder, true)).used;
+      for (const name of subdirectories) await prepareDirectory(join(folder, name), true);
+      if (platform === "android") {
+        for (const entry of await readdir(folder, { withFileTypes: true })) {
+          if (!entry.isDirectory() || !/^drawable(-|$)/.test(entry.name)) continue;
+          for (const file of await readdir(join(folder, entry.name))) {
+            existing.add(`${entry.name}/${file}`.toLowerCase());
+          }
+        }
       }
-      directories.set(folder, used);
+      names = { existing, claimed: new Set() };
+      directories.set(folder, names);
     }
 
     const rename = options.rename?.[slice.nodeId];
     const name = rename ?? slice.name;
-    const stem = reserveStem(
+    const { existing } = names;
+    const stem = await reserveStem(
       platform === "android" ? toAndroidResourceName(name) : name,
-      suffixes,
-      used,
+      (candidate) => variants.map((variant) => relativePath(candidate, variant)),
+      names,
+      (candidate) => matchesDisk(slice, folder, candidate, existing),
     );
-    plans.push({ slice, folder, stem });
+    plans.push({ slice, folder, stem, existing });
   }
 
   const exportSlice = async ({
     slice,
     folder,
     stem,
+    existing,
   }: (typeof plans)[number]): Promise<ExportFileResult[]> => {
     const files: ExportFileResult[] = [];
     for (const job of jobs) {
@@ -527,24 +634,16 @@ export const exportSlices = async (
       }
 
       try {
-        let pending = sourceCache.get(source.hash);
-        if (!pending) {
-          pending = fetchSource(
-            design,
-            source,
-            deps.fetchImpl ?? globalThis.fetch,
-            deps.assetCache,
-            deps.assetInflight,
-          );
-          sourceCache.set(source.hash, pending);
-        }
-        const image = await pending;
+        const image = await loadSource(source);
         const rendered = await render(image, source, job.format, scale);
-        const path = join(folder, job.directory ?? "", entry.filename);
-        await writeFileExclusive(path, rendered.data);
+        const relative = relativePath(stem, job);
+        const path = join(folder, relative);
+        // 该名字能被选中，说明已有的同名文件都已核对过内容。
+        const unchanged = existing.has(relative.toLowerCase());
+        if (!unchanged) await writeFileExclusive(path, rendered.data);
         files.push({
           ...entry,
-          status: "saved",
+          status: unchanged ? "unchanged" : "saved",
           path,
           width: rendered.width,
           height: rendered.height,
@@ -565,6 +664,7 @@ export const exportSlices = async (
   return {
     sliceCount: slices.length,
     saved: count("saved"),
+    unchanged: count("unchanged"),
     skipped: count("skipped"),
     failed: count("failed"),
     files,

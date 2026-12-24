@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -56,12 +56,23 @@ describe("slice planning helpers", () => {
     ).toBeNull();
   });
 
-  it("reserveStem avoids names already on disk or reserved in this export", () => {
-    const used = new Set(["icon.png", "icon@2x.png"]);
-    expect(reserveStem("icon", [".png", "@2x.png"], used)).toBe("icon_1");
-    expect(reserveStem("icon", [".webp"], used)).toBe("icon");
-    expect(reserveStem("icon", [".png", "@2x.png"], used)).toBe("icon_2");
-    expect(reserveStem("CON", [".png"], used)).toBe("_CON");
+  it("reserveStem avoids names already on disk or reserved in this export", async () => {
+    const existing = new Set(["icon.png", "icon@2x.png"]);
+    const claimed = new Set<string>();
+    const reserve = (name: string, suffixes: string[], same = false) =>
+      reserveStem(
+        name,
+        (stem) => suffixes.map((suffix) => `${stem}${suffix}`),
+        { existing, claimed },
+        () => Promise.resolve(same),
+      );
+    expect(await reserve("icon", [".png", "@2x.png"])).toBe("icon_1");
+    expect(await reserve("icon", [".webp"])).toBe("icon");
+    expect(await reserve("icon", [".png", "@2x.png"])).toBe("icon_2");
+    expect(await reserve("CON", [".png"])).toBe("_CON");
+    // 磁盘上是同一张图时沿用原名；同一次导出中已被占用的名字仍要避开。
+    expect(await reserve("icon", [".png", "@2x.png"], true)).toBe("icon");
+    expect(await reserve("icon", [".png", "@2x.png"], true)).toBe("icon_3");
   });
 });
 
@@ -122,11 +133,10 @@ describe("exportSlices", () => {
       "frame.png",
       "frame.png",
     ]);
-    // 再次导出时各密度目录使用同一个新名字，不覆盖旧文件。
+    // 内容没有变化时沿用已有文件，不产生副本。
     const second = await run();
-    const saved = second.files.filter((f) => f.status === "saved").map((f) => f.filename);
-    expect(new Set(saved).size).toBe(1);
-    expect(saved).not.toContain("frame.png");
+    expect(second).toMatchObject({ saved: 0, unchanged: first.saved });
+    expect(await readdir(join(androidDir, "drawable-xhdpi"))).toEqual(["frame.png"]);
 
     for (const formats of [["png", "webp"], ["pdf"]] as const) {
       await expect(
@@ -137,6 +147,66 @@ describe("exportSlices", () => {
         ),
       ).rejects.toMatchObject({ code: "VALIDATION" });
     }
+  });
+
+  it("never pairs different pictures across densities exported separately", async () => {
+    const slicesOf = (id: string) => ({ slices: { max: { id, ratio: 4 } } });
+    const icons: DesignData = {
+      ...design,
+      node: {
+        meta: {
+          assets: {
+            close: await pngDataUrl(48, 48, "#ff0000"),
+            back: await pngDataUrl(48, 48, "#0000ff"),
+          },
+        },
+      },
+      genome: {
+        pages: [
+          {
+            id: "p",
+            children: [
+              { id: "close", name: "矩形", ...slicesOf("close") },
+              { id: "back", name: "矩形", ...slicesOf("back") },
+            ],
+          },
+        ],
+      },
+    };
+    for (const platform of ["android", "ios"] as const) {
+      const dir = join(outputDir, `split-${platform}`);
+      const run = async (nodeId: string, scales: (2 | 3)[]) => {
+        const { files } = await exportSlices(
+          icons,
+          { outputDir: dir, platform, scales, nodeIds: [nodeId] },
+          { reader: createGenomeReader(icons.genome, DEFAULT_UNIT_CONFIG) },
+        );
+        return files.map((file) => [file.filename.replace(/(@\dx)?\.png$/, ""), file.status]);
+      };
+      const name = platform === "android" ? "img" : "矩形";
+      expect(await run("close", [2])).toEqual([[name, "saved"]]);
+      // 另一个图标只导出 3x，也不能占用 2x 已经属于别人的名字。
+      expect(await run("back", [3])).toEqual([[`${name}_1`, "saved"]]);
+      // 同一个图标补导 3x 时配到原来的名字上。
+      expect(await run("close", [2, 3])).toEqual([
+        [name, "unchanged"],
+        [name, "saved"],
+      ]);
+    }
+  });
+
+  it("avoids Android names taken by other resource types", async () => {
+    const dir = join(outputDir, "res-xml");
+    await mkdir(join(dir, "drawable"), { recursive: true });
+    await writeFile(join(dir, "drawable", "frame.xml"), "<vector/>");
+    // 名字像密度目录的普通文件不应中断导出。
+    await writeFile(join(dir, "drawable-notes.txt"), "");
+    const { files } = await exportSlices(
+      design,
+      { outputDir: dir, platform: "android", scales: [2], nodeIds: ["n"] },
+      { reader: reader() },
+    );
+    expect(files[0]?.filename).toBe("frame_1.png");
   });
 
   it("turns layer names into valid Android resource names", () => {
@@ -243,7 +313,20 @@ describe("exportSlices", () => {
       { ...options, nodeIds: ["n"], rename: { n: "Frame" } },
       { reader: reader() },
     );
-    expect(repeat.files[0]?.filename).toBe("Frame_2.png");
+    expect(repeat.files[0]).toMatchObject({ filename: "Frame.png", status: "unchanged" });
+    expect([repeat.saved, repeat.unchanged]).toEqual([0, 7]);
+
+    // 磁盘上的同名文件内容不同时仍然改名，不覆盖。
+    await writeFile(join(outputDir, "Board_p", "Frame@2x.png"), "edited by hand");
+    const edited = await exportSlices(
+      design,
+      { ...options, scales: [2], formats: ["png"], nodeIds: ["n"] },
+      { reader: reader() },
+    );
+    expect(edited.files[0]).toMatchObject({ filename: "Frame_1@2x.png", status: "saved" });
+    expect(await readFile(join(outputDir, "Board_p", "Frame@2x.png"), "utf8")).toBe(
+      "edited by hand",
+    );
 
     const renamed = await exportSlices(
       design,
@@ -255,17 +338,18 @@ describe("exportSlices", () => {
   });
 
   it("renders every supported format", async () => {
-    const mixed = await exportSlices(
-      design,
-      {
-        outputDir,
-        groupByFrame: true,
-        scales: [1, 2],
-        formats: ["png", "jpeg", "webp", "avif", "jxl", "svg", "pdf"],
-        nodeIds: ["n"],
-      },
-      { reader: reader() },
-    );
+    const run = () =>
+      exportSlices(
+        design,
+        {
+          outputDir: join(outputDir, "formats"),
+          scales: [1, 2],
+          formats: ["png", "jpeg", "webp", "avif", "jxl", "svg", "pdf"],
+          nodeIds: ["n"],
+        },
+        { reader: reader() },
+      );
+    const mixed = await run();
     expect([mixed.saved, mixed.skipped, mixed.failed]).toEqual([13, 0, 0]);
 
     expect(mixed.files.map((file) => file.status)).toEqual(mixed.files.map(() => "saved"));
@@ -297,6 +381,9 @@ describe("exportSlices", () => {
     const jxlBytes = await readFile(jxl?.path ?? "");
     // JPEG XL 码流签名。
     expect([...jxlBytes.subarray(0, 2)]).toEqual([0xff, 0x0a]);
+
+    // 编码结果必须可重复，否则无法识别未变化的文件。
+    expect(await run()).toMatchObject({ saved: 0, unchanged: 13 });
   });
 
   it("rejects relative directories and unknown node IDs", async () => {
@@ -348,20 +435,22 @@ describe("exportSlices", () => {
     const many: DesignData = { ...design, node: {}, genome: { pages: [{ id: "p", children }] } };
     let active = 0;
     let peak = 0;
-    const result = await exportSlices(
-      many,
-      { outputDir: join(outputDir, "parallel") },
-      {
-        reader: createGenomeReader(many.genome, DEFAULT_UNIT_CONFIG),
-        fetchImpl: (async () => {
-          active += 1;
-          peak = Math.max(peak, active);
-          await new Promise((resolve) => setTimeout(resolve, 20));
-          active -= 1;
-          return new Response(png);
-        }) as unknown as typeof fetch,
-      },
-    );
+    const run = () =>
+      exportSlices(
+        many,
+        { outputDir: join(outputDir, "parallel") },
+        {
+          reader: createGenomeReader(many.genome, DEFAULT_UNIT_CONFIG),
+          fetchImpl: (async () => {
+            active += 1;
+            peak = Math.max(peak, active);
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            active -= 1;
+            return new Response(png);
+          }) as unknown as typeof fetch,
+        },
+      );
+    const result = await run();
     expect(peak).toBeGreaterThan(1);
     expect(peak).toBeLessThanOrEqual(6);
     expect(result.saved).toBe(12);
@@ -369,6 +458,12 @@ describe("exportSlices", () => {
     expect(result.files.map((file) => file.filename)).toEqual(
       children.map((_, i) => (i === 0 ? "same.png" : `same_${i}.png`)),
     );
+
+    // 重复导出要先核对磁盘内容，下载同样应当并发。
+    peak = 0;
+    expect(await run()).toMatchObject({ saved: 0, unchanged: 12 });
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(6);
   });
 
   it("keeps an existing file intact when its name is taken", async () => {

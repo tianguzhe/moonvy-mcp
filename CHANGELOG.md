@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **行为变更**：`moonvy_get_ui_spec` 的 web 说明要求页面按设计图宽度（如 750px）居中显示，不随浏览器窗口放大，便于与设计图 1:1 对比
+- **返回结构变更**：`moonvy_compare_screenshot` 不再把缺图的红色占位计为差异，新增 `placeholderRatio` 表示被排除的面积；画面全部是占位时 `similarity` 为 `null`
+- **行为变更**：`moonvy_export_slices` 重复导出相同内容时返回 `unchanged` 并沿用原文件，不再堆积 `_1` 副本
+- 修复分批导出不同倍率时，同名的两个图标被配成一组（如 A 的 `@2x` 与 B 的 `@3x`）
+- `tokens` 新增 `fonts`：列出用到的字体和字重，设计稿提供时附 `postScriptName`，便于动手前确认字体文件是否齐全；只出现在切图里的标 `sliceOnly`
+- Android / iOS 的渐变描边改为在 `borders.color` 中返回结构化渐变，不再是 CSS 字符串
+- 修复 Android / iOS 的角度渐变缺少首尾过渡，圆环出现断口：在 0 和 1 处补上接缝颜色
+- 修复描边的渐变混入 `tokens.colors`，改为列在 `tokens.gradients`
+- **返回结构变更**：切图图层不再返回 `opacity`，改为 `sliceOpacity` 说明切图已包含该透明度，避免重复叠加
+- 精简 Android / iOS 输出：去掉宽度为 0 且无颜色的描边、已有控制点时多余的渐变 `angle`，以及仅适用于 CSS 的说明
 - 缺图记录新增 `asset`，标识同一张图片或同一个组件；报错同时给出总处数与去重后的素材数
 - 修复 2px 以内的分割线被当成缺失图标
 - **行为变更**：缺图不再留空，改为大红色块（`#ff0000`）加 `MOONVY_MISSING` 标记；`moonvy_get_ui_spec` 返回 `missingImagesError`，`moonvy_record_missing_images` 返回 `error`，要求 AI 最后逐条报给用户，并带上「文件夹 / 设计稿」名称和链接

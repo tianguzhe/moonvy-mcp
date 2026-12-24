@@ -7,6 +7,7 @@ import type {
   DesignUnits,
   EffectStyle,
   FlatLayerIndex,
+  FontUsage,
   LayerRow,
   LayerTree,
   LayerTreeNode,
@@ -477,6 +478,15 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
     };
     const colors: string[] = [];
     const gradients: string[] = [];
+    const fonts = new Map<string, FontUsage>();
+    /** 至少有一处不在切图里的字体。 */
+    const fontsOutsideSlices = new Set<string>();
+    const addFont = (font: Omit<FontUsage, "count">, inSlice: boolean): void => {
+      const key = [font.fontFamily, font.fontWeight, font.italic].join("|");
+      if (!inSlice) fontsOutsideSlices.add(key);
+      const existing = fonts.get(key);
+      fonts.set(key, { ...font, ...existing, count: (existing?.count ?? 0) + 1 });
+    };
     const fontFamilies: string[] = [];
     const fontSizes: number[] = [];
     const fontWeights: string[] = [];
@@ -487,9 +497,11 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
     const distances: number[] = [];
     const shadows: EffectStyle[] = [];
 
-    const visit = (node: GenomeNode): void => {
+    const visit = (node: GenomeNode, insideStatusBar = false, inSlice = false): void => {
       const style = extractNodeStyleFor(node);
       if (!style.visible) return;
+      // 状态栏由操作系统绘制，其中的字体不需要打包。
+      const inStatusBar = insideStatusBar || STATUS_BAR_RE.test(stringify(node.name));
       addNamedStyle("fill", style.styleNames?.fill, { background: style.css.background });
       addNamedStyle("variable", style.styleNames?.variable, {
         color: style.typography?.color ?? style.fills.at(-1),
@@ -507,17 +519,32 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
         lineHeight: style.css.lineHeight,
         letterSpacing: style.css.letterSpacing,
       });
-      for (const fill of style.fills) {
-        if (fill.includes("gradient(")) gradients.push(fill);
-        else if (!fill.startsWith("image:")) colors.push(fill);
+      for (const paint of [...style.fills, ...style.borders.map((border) => border.color)]) {
+        if (paint?.includes("gradient(")) gradients.push(paint);
+        else if (paint && !paint.startsWith("image:")) colors.push(paint);
       }
-      for (const border of style.borders) if (border.color) colors.push(border.color);
 
       const typography = style.typography;
       if (typography) {
         if (typography.color?.includes("gradient(")) gradients.push(typography.color);
         else if (typography.color && !typography.color.startsWith("image:")) {
           colors.push(typography.color);
+        }
+        const runs = typography.segments?.length ? typography.segments : [typography];
+        for (const { fontFamily, fontWeight, italic } of inStatusBar ? [] : runs) {
+          if (!fontFamily) continue;
+          addFont(
+            {
+              fontFamily,
+              fontWeight,
+              ...(italic ? { italic } : {}),
+              // 该字段取自首段，多段文字时不能套用到其他段。
+              ...(runs.length === 1 && typography.postScriptName
+                ? { postScriptName: typography.postScriptName }
+                : {}),
+            },
+            inSlice,
+          );
         }
         if (typography.fontFamily) fontFamilies.push(typography.fontFamily);
         if (typography.fontSize !== null) fontSizes.push(typography.fontSize);
@@ -538,7 +565,10 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
       else if (radius !== null) radii.push(radius);
 
       shadows.push(...style.effects.filter((effect) => effect.kind === "shadow"));
-      for (const child of childrenOf(node)) visit(child);
+      // 只看子图层：直接查询某个切图时，说明要用代码绘制它，不能算作切图里的字体。
+      for (const child of childrenOf(node)) {
+        visit(child, inStatusBar, inSlice || hasSlices(child));
+      }
     };
 
     for (const { node } of roots) {
@@ -568,6 +598,15 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
       spacingCounts: countOf(spacing),
       colors: uniqueSortedStrings(colors),
       gradients: uniqueSortedStrings(gradients),
+      fonts: [...fonts]
+        .map(([key, font]): FontUsage =>
+          fontsOutsideSlices.has(key) ? font : { ...font, sliceOnly: true },
+        )
+        .sort(
+          (a, b) =>
+            a.fontFamily.localeCompare(b.fontFamily) ||
+            Number(a.fontWeight ?? 0) - Number(b.fontWeight ?? 0),
+        ),
       fontFamilies: uniqueSortedStrings(fontFamilies),
       fontSizes: uniqueSortedNumbers(fontSizes),
       fontWeights: uniqueSortedStrings(fontWeights),

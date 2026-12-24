@@ -48,6 +48,7 @@ export type {
   DesignUnits,
   EffectStyle,
   FillStyle,
+  FontUsage,
   LayerRow,
   LayerTree,
   LayoutMetrics,

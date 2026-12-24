@@ -86,6 +86,37 @@ describe("compactTree", () => {
     expect(children[4]?.hidden).toBe(true);
   });
 
+  it("separates opacity that exported slices already contain", () => {
+    const layer = (id: string, extra: object) => ({
+      id,
+      type: "layer",
+      rect: { x: 0, y: 0, w: 10, h: 10 },
+      blend: { opacity: 0.4 },
+      ...extra,
+    });
+    const genome = {
+      pages: [
+        {
+          id: "p",
+          children: [
+            layer("slice", { slices: { base: { id: "h", ratio: 2 } } }),
+            layer("plain", {}),
+          ],
+        },
+      ],
+    };
+    for (const platform of ["web", "ios"] as const) {
+      const { tree } = compactTree(
+        createGenomeReader(genome, { ...DEFAULT_UNIT_CONFIG, platform }).buildTree(),
+      );
+      const [slice, plain] = tree[0]?.children ?? [];
+      expect(slice).toMatchObject({ sliceOpacity: 0.4 });
+      expect(JSON.stringify([slice?.css, slice?.style])).not.toContain("opacity");
+      expect(plain).not.toHaveProperty("sliceOpacity");
+      expect(platform === "web" ? plain?.css : plain?.style).toHaveProperty("opacity");
+    }
+  });
+
   it("falls back to relative geometry when styles are omitted", () => {
     const { tree, sharedStyles } = compactTree(reader.buildTree({ withStyle: false }));
     expect(sharedStyles).toEqual({});

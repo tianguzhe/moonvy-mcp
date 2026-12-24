@@ -83,6 +83,9 @@ export const gradientPoint = (point: unknown): Point | null => {
   return x === null || y === null ? null : { x, y };
 };
 
+/** 各来源对角度渐变的命名不同。 */
+export const isAngularKind = (kind: string): boolean => /angular|conic|sweep/i.test(kind);
+
 /** 图层尺寸，只使用其比例。 */
 export interface FillBox {
   width: number;
@@ -224,7 +227,7 @@ export const fillToCss = (fill: unknown, byteChannels = false, box?: FillBox): s
   if (stops.length > 0) {
     const kind = String(gradient.type ?? fill.gradientType ?? fill.type ?? "").toLowerCase();
     const isRadial = kind.includes("radial");
-    const isConic = /angular|conic|sweep/.test(kind);
+    const isConic = isAngularKind(kind);
     const prefix = isRadial ? "radial-gradient" : isConic ? "conic-gradient" : "linear-gradient";
     const angle = toFiniteNumber(gradient.angle ?? gradient.degree ?? fill.angle ?? fill.degree);
     const geometry = isRadial || isConic ? null : linearGradientGeometry(gradient, box);

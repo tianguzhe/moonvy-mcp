@@ -26,7 +26,8 @@ try {
     arguments: { url, outputDir, formats: ["png"], scales: [1, 2], groupByFrame: true },
   });
   const summary = JSON.parse(result.content[0].text);
-  console.log(`saved ${summary.saved}, skipped ${summary.skipped}, failed ${summary.failed}`);
+  const { saved, unchanged, skipped, failed } = summary;
+  console.log(`saved ${saved}, unchanged ${unchanged}, skipped ${skipped}, failed ${failed}`);
   for (const file of summary.files) console.log(`${file.status}\t${file.path ?? file.reason}`);
 } finally {
   await client.close();

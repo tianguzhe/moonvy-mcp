@@ -106,6 +106,8 @@ export interface BorderStyle {
   dash?: number[];
   /** 线端形状，如 `round`；平头时省略。 */
   cap?: string;
+  /** `color` 为渐变时的结构化描述。 */
+  gradient?: GradientStyle;
   /** 简写，如 `1px solid #1677ff`；渐变和图片描边无法用简写表达，为 null。 */
   css: string | null;
 }
@@ -252,6 +254,19 @@ export interface NamedStyle {
   count: number;
 }
 
+/** 设计稿用到的一种字体文件；字族相同而字重不同时需要不同的文件。 */
+export interface FontUsage {
+  fontFamily: string;
+  fontWeight: string | number | null;
+  italic?: true;
+  /** 设计数据给出时才有。 */
+  postScriptName?: string;
+  /** 使用该字体的文字段数。 */
+  count: number;
+  /** 只出现在切图里：导出图片时不需要该字体，改用代码绘制文字时才需要。 */
+  sliceOnly?: true;
+}
+
 /** 遍历范围内汇总出的设计 Token。 */
 export interface DesignTokens {
   units: DesignUnits;
@@ -262,6 +277,8 @@ export interface DesignTokens {
   spacingCounts: { value: number; count: number }[];
   colors: string[];
   gradients: string[];
+  /** 需要随项目打包的字体，不含系统状态栏。 */
+  fonts: FontUsage[];
   fontFamilies: string[];
   fontSizes: number[];
   fontWeights: string[];

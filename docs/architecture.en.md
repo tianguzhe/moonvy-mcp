@@ -111,7 +111,7 @@ Children of an artboard use coordinates local to the artboard, while children of
 1. `listSlices` collects every layer marked as a slice.
 2. `selectSource` picks, for each format × scale pair, the smallest source that has enough pixels, so sources are not upscaled unnecessarily.
 3. `render` transcodes with `sharp`. SVG sources are rasterized at a higher density to reach the target size; JPEG XL and PDF are delegated to `@jsquash/jxl` and `pdf-lib`.
-4. Files are written exclusively (`wx`), so existing files are never overwritten; colliding names get a `_1`, `_2` suffix.
+4. Files are written exclusively (`wx`), so existing files are never overwritten; identical content is reused, and names taken by different content get a `_1`, `_2` suffix. Names are checked across every scale and density, so two different icons never pair up as one resource.
 
 A failure of one file does not abort the batch. The reason is reported per file.
 

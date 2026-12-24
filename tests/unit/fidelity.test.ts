@@ -280,6 +280,24 @@ describe("design variables", () => {
   });
 });
 
+describe("color tokens", () => {
+  it("lists only solid colors of strokes as colors", () => {
+    const gradient = { type: "linear", angle: 90, stops: [RED, GREEN] };
+    const stroke = (id: string, fill: object) => ({
+      id,
+      rect: { x: 0, y: 0, w: 10, h: 10 },
+      strokes: [{ w: 1, align: "inside", fills: [fill] }],
+    });
+    const { colors, gradients } = readerOf([
+      stroke("solid", RED),
+      stroke("gradient", { type: "gradient", gradient }),
+      stroke("image", { type: "image", imageHash: "abc" }),
+    ]).extractTokens();
+    expect(colors).toEqual(["#ff0000"]);
+    expect(gradients).toEqual(["linear-gradient(90deg, #ff0000, #00ff00)"]);
+  });
+});
+
 describe("spacing tokens", () => {
   it("ignores section-sized whitespace", () => {
     const box = (id: string, y: number) => ({ id, rect: { x: 0, y, w: 1000, h: 10 } });
@@ -370,5 +388,46 @@ describe("text decoration", () => {
     const web = compactOf("figma", "web");
     expect(web?.css?.textDecoration).toBe("underline");
     expect(web).not.toHaveProperty("unverifiedDecoration");
+  });
+});
+
+describe("font list", () => {
+  it("pairs families with weights and leaves out the status bar", () => {
+    const text = (id: string, segments: GenomeNode[], name = id): GenomeNode => ({
+      id,
+      name,
+      type: "text",
+      textbox: { text: "ab", segments },
+    });
+    const font = (family: string, fontWeight: number, postscriptName?: string) => ({
+      start: 0,
+      end: 1,
+      fontSize: 20,
+      fontWeight,
+      fontName: { family, ...(postscriptName ? { postscriptName } : {}) },
+    });
+    const reader = readerOf([
+      text("a", [font("Akrobat", 700)]),
+      text("b", [font("Akrobat", 700), font("Poppins", 400)]),
+      text("c", [font("Akrobat", 600, "Akrobat-SemiBold")]),
+      { id: "bar", name: "Status Bar", children: [text("time", [font("SF Pro Text", 600)])] },
+      {
+        id: "art",
+        slices: { base: { id: "hash", ratio: 1 } },
+        children: [text("d", [font("Poppins", 800)]), text("e", [font("Poppins", 400)])],
+      },
+    ]);
+    expect(reader.extractTokens().fonts).toEqual([
+      { fontFamily: "Akrobat", fontWeight: 600, postScriptName: "Akrobat-SemiBold", count: 1 },
+      { fontFamily: "Akrobat", fontWeight: 700, count: 2 },
+      { fontFamily: "Poppins", fontWeight: 400, count: 2 },
+      // 只出现在切图里，图片已经画好了这段文字。
+      { fontFamily: "Poppins", fontWeight: 800, count: 1, sliceOnly: true },
+    ]);
+    // 直接精读该切图，说明要用代码绘制，此时字体是必需的。
+    expect(reader.extractTokens({ nodeId: "art" }).fonts).toEqual([
+      { fontFamily: "Poppins", fontWeight: 400, count: 1 },
+      { fontFamily: "Poppins", fontWeight: 800, count: 1 },
+    ]);
   });
 });

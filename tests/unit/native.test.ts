@@ -58,6 +58,84 @@ describe("native platforms", () => {
     expect(title?.segments?.[0]).toMatchObject({ text: "Ep.1", fontSize: 16 });
   });
 
+  it("closes angular gradients inside the 0-1 range native platforms accept", () => {
+    const stop = (position: number, r: number) => ({ position, color: { r, g: 0, b: 0 } });
+    const stopsOf = (stops: unknown[], type = "angular") => {
+      const gradient = { type, stops, from: { x: 0.5, y: 0.5 }, to: { x: 1, y: 0.5 } };
+      const paint = { type: "gradient", gradient };
+      const ring = {
+        id: "ring",
+        type: "layer",
+        rect: { x: 0, y: 0, w: 20, h: 20 },
+        fills: [paint],
+        strokes: [{ w: 2, align: "inside", fills: [paint] }],
+      };
+      const style = nodeOf({ pages: [{ id: "p", children: [ring] }] }, "ring")?.style;
+      const expected = expect.objectContaining({ stops: expect.anything() });
+      expect(style).toMatchObject({ fills: [expected], borders: [{ color: expected }] });
+      const { fills, borders } = style as {
+        fills: { stops: unknown }[];
+        borders: { color: { stops: unknown } }[];
+      };
+      expect(borders[0]?.color.stops).toEqual(fills[0]?.stops);
+      return fills[0]?.stops;
+    };
+    // 接缝从 0.75 的 200 过渡到下一圈 0.25 的 100，正中为 150。
+    for (const type of ["angular", "conic"]) {
+      expect(stopsOf([stop(0.25, 100), stop(0.75, 200)], type)).toEqual([
+        { color: "#960000", position: 0 },
+        { color: "#640000", position: 0.25 },
+        { color: "#c80000", position: 0.75 },
+        { color: "#960000", position: 1 },
+      ]);
+    }
+    expect(stopsOf([stop(0, 100), stop(1, 200)])).toEqual([
+      { color: "#640000", position: 0 },
+      { color: "#c80000", position: 1 },
+    ]);
+  });
+
+  it("keeps control points of gradient strokes and drops strokes that draw nothing", () => {
+    const stops = [
+      { color: { r: 255, g: 0, b: 0 }, position: 0 },
+      { color: { r: 0, g: 0, b: 255 }, position: 1 },
+    ];
+    const gradient = {
+      type: "linear",
+      stops,
+      from: { x: 0, y: 0 },
+      to: { x: 1, y: 0 },
+      aspect: { x: 0, y: 1 },
+      angle: 0,
+    };
+    const card = {
+      id: "card",
+      type: "layer",
+      rect: { x: 0, y: 0, w: 40, h: 20 },
+      strokes: [
+        { w: 2, align: "inside", fills: [{ type: "gradient", gradient }] },
+        { w: 0, align: "center", fills: [] },
+      ],
+    };
+    const source = { meta: { designRatio: 2 }, pages: [{ id: "p", children: [card] }] };
+    expect(nodeOf(source, "card")?.style).toHaveProperty("borders", [
+      {
+        color: {
+          type: "linear",
+          stops: [
+            { color: "#ff0000", position: 0 },
+            { color: "#0000ff", position: 1 },
+          ],
+          from: { x: 0, y: 0 },
+          to: { x: 1, y: 0 },
+        },
+        width: 1,
+        position: "inside",
+        style: "solid",
+      },
+    ]);
+  });
+
   it("reports the design scale and platform in the metadata", () => {
     expect(read(genome).extractDesignMeta()).toMatchObject({
       designRatio: 2,
