@@ -2,7 +2,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
 import { SERVER_NAME, SERVER_VERSION } from "./constants";
-import { createMoonvyClient, type MoonvyClientDependencies } from "./core/client";
+import {
+  createMoonvyClient,
+  type MoonvyClient,
+  type MoonvyClientDependencies,
+} from "./core/client";
 import { createGenomeReader, type GenomeReader } from "./core/genome/reader";
 import { toolModules } from "./tools";
 import type { ToolContext } from "./tools/types";
@@ -25,6 +29,11 @@ const SERVER_INSTRUCTIONS = [
 ].join(" ");
 
 export type ServerDependencies = MoonvyClientDependencies;
+
+export interface MoonvyRuntime {
+  server: McpServer;
+  client: MoonvyClient;
+}
 
 /** 创建工具处理器共用的依赖。 */
 const createToolContext = (deps: ServerDependencies): ToolContext => {
@@ -49,19 +58,29 @@ const createToolContext = (deps: ServerDependencies): ToolContext => {
 };
 
 /** 创建已注册全部工具的 MCP Server，可与任意传输层配合。 */
-export const createMcpServer = (deps: ServerDependencies): McpServer => {
+export const createMcpRuntime = (deps: ServerDependencies): MoonvyRuntime => {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
     { instructions: SERVER_INSTRUCTIONS },
   );
   const context = createToolContext(deps);
   for (const register of toolModules) register(server, context);
-  return server;
+  return { server, client: context.client };
+};
+
+export const createMcpServer = (deps: ServerDependencies): McpServer =>
+  createMcpRuntime(deps).server;
+
+/** 以 stdio 连接并保留客户端引用，供可选 Web 控制台共享缓存。 */
+export const runStdioServerWithRuntime = async (
+  deps: ServerDependencies,
+): Promise<MoonvyRuntime> => {
+  const runtime = createMcpRuntime(deps);
+  await runtime.server.connect(new StdioServerTransport());
+  return runtime;
 };
 
 /** 以 stdio 传输启动服务。 */
 export const runStdioServer = async (deps: ServerDependencies): Promise<McpServer> => {
-  const server = createMcpServer(deps);
-  await server.connect(new StdioServerTransport());
-  return server;
+  return (await runStdioServerWithRuntime(deps)).server;
 };

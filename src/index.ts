@@ -3,9 +3,10 @@ import { parseArgs } from "node:util";
 
 import { loadConfig } from "./config";
 import { SERVER_NAME, SERVER_VERSION } from "./constants";
-import { runStdioServer } from "./server";
+import { runStdioServerWithRuntime } from "./server";
 import { loadDotEnv } from "./utils/env";
 import { createLogger } from "./utils/logger";
+import { startWebDashboard } from "./web";
 
 const HELP = `
 ${SERVER_NAME} ${SERVER_VERSION}
@@ -13,6 +14,7 @@ MCP server (stdio) for reading Moonvy designs and exporting slices.
 
 Usage:
   moonvy-mcp-final             Start the server on stdio
+  moonvy-mcp-final --web      Start stdio and a local web dashboard
   moonvy-mcp-final --version   Print the version
   moonvy-mcp-final --help      Show this help
 
@@ -28,13 +30,28 @@ Configuration (environment variables only; set MOONVY_ENV_FILE to explicitly loa
   MOONVY_CACHE_TTL_MS          Genome cache lifetime in ms (default 300000)
   MOONVY_MAX_GENOME_BYTES      Maximum genome download size in bytes
   MOONVY_DEBUG                 Set to 1 to write debug logs to stderr
+  --web                        Open the local dashboard at http://127.0.0.1:8787
+  --web-port <port>            Dashboard port (default 8787)
 `;
+
+const DEFAULT_WEB_PORT = 8787;
+
+const parseWebPort = (value: string | undefined): number => {
+  if (value === undefined) return DEFAULT_WEB_PORT;
+  const port = Number(value);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error("--web-port must be an integer between 1 and 65535");
+  }
+  return port;
+};
 
 const main = async (): Promise<void> => {
   const { values } = parseArgs({
     options: {
       help: { type: "boolean", short: "h", default: false },
       version: { type: "boolean", short: "v", default: false },
+      web: { type: "boolean", default: false },
+      "web-port": { type: "string" },
     },
   });
   if (values.help) {
@@ -48,6 +65,7 @@ const main = async (): Promise<void> => {
 
   if (process.env.MOONVY_ENV_FILE) loadDotEnv(process.env.MOONVY_ENV_FILE);
   const config = loadConfig(process.env);
+  const webPort = parseWebPort(values["web-port"]);
   const logger = createLogger(config.debug);
   logger.debug("starting server", { version: SERVER_VERSION });
   if (!config.token) {
@@ -56,9 +74,14 @@ const main = async (): Promise<void> => {
     );
   }
 
-  const server = await runStdioServer({ config });
+  const runtime = await runStdioServerWithRuntime({ config });
+  const dashboard = values.web
+    ? await startWebDashboard({ client: runtime.client, config, port: webPort })
+    : null;
+  if (dashboard) logger.debug("web dashboard listening", { url: `http://127.0.0.1:${webPort}` });
   const shutdown = async (): Promise<void> => {
-    await server.close();
+    dashboard?.close();
+    await runtime.server.close();
     process.exit(0);
   };
   process.once("SIGINT", () => void shutdown());
