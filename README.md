@@ -6,7 +6,17 @@
 
 ## 快速开始
 
-需要 Node.js ≥ 20.19 或 Bun ≥ 1.5，装一个即可；下文的 `bun` 命令都可以换成 `node`（本地构建仍需 Bun）。登录月维打开任意设计稿，在浏览器控制台执行并复制 token：
+需要 Git，以及 Node.js ≥ 20.19 或 Bun ≥ 1.5 其中一个。不用下载代码，下面的配置会直接从 GitHub 运行；升级时改掉 `#v2.0.0` 即可。
+
+第一次运行要下载依赖，可能要一分钟，请先在终端执行一次，再打开 AI 客户端：
+
+```bash
+npx -y "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.0.0" --version
+```
+
+用 Bun 的话，把配置里的 `command` 换成 `bunx`，`args` 换成 `["moonvy-mcp-final@git+https://github.com/tianguzhe/moonvy-mcp.git#v2.0.0"]`。
+
+登录月维打开任意设计稿，在浏览器控制台执行并复制 token：
 
 ```js
 copy(window.app?.api?.$options?.token);
@@ -17,7 +27,7 @@ token 等同账号凭据，只放本机 MCP 配置的 env，不要提交到 Git�
 Claude Code：
 
 ```bash
-claude mcp add -s project moonvy --env MOONVY_TOKEN=<your-token> -- bun /path/to/moonvy-mcp-final/dist/index.js
+claude mcp add -s project moonvy --env MOONVY_TOKEN=<your-token> -- npx -y "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.0.0"
 ```
 
 Cursor / Claude Desktop / Cherry Studio（`mcpServers` JSON）：
@@ -26,8 +36,8 @@ Cursor / Claude Desktop / Cherry Studio（`mcpServers` JSON）：
 {
   "mcpServers": {
     "moonvy": {
-      "command": "bun",
-      "args": ["/path/to/moonvy-mcp-final/dist/index.js"],
+      "command": "npx",
+      "args": ["-y", "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.0.0"],
       "env": {
         "MOONVY_TOKEN": "<your-token>",
         "MOONVY_CLIENT_ID": "<window-client-id>"
@@ -41,13 +51,14 @@ Codex（`~/.codex/config.toml`）：
 
 ```toml
 [mcp_servers.moonvy]
-command = "bun"
-args = ["/path/to/moonvy-mcp-final/dist/index.js"]
+command = "npx"
+args = ["-y", "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.0.0"]
 env = { MOONVY_TOKEN = "<your-token>", MOONVY_CLIENT_ID = "<window-client-id>" }
+startup_timeout_sec = 120
 tool_timeout_sec = 180
 ```
 
-本地构建：`bun install && bun run build && bun run test`。
+本地开发（需要 Bun）：`bun install && bun run build && bun run test`。
 
 缓存统计只覆盖同一个 MCP 进程启动以来的内存缓存。直接调用 `moonvy_cache_stats` 查看命中、未命中、并发去重、错误和延迟。重启服务会清空统计。
 
@@ -123,7 +134,7 @@ tool_timeout_sec = 180
 不用 AI 时，也可以运行命令：
 
 ```bash
-MOONVY_TOKEN=<your-token> bun dist/index.js review <月维目录或设计稿链接> 走查.html
+MOONVY_TOKEN=<your-token> npx -y "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.0.0" review <月维目录或设计稿链接> 走查.html
 ```
 
 UI 双击即可打开，不用安装，也不需要 token。所有设计稿铺在一块可拖动、缩放的画布上，点“开始走查”会逐处定位问题，标记“已改好”或“不用改”后自动到下一处，最后可以复制处理结果发给开发（标记只保存在当前浏览器）。同一个图标出现在多个设计稿时合为一个问题，只需处理一次；画面不完全一致的仍分开列出。颜色含义：红色必须修改（图标没有标切图、切图被裁掉或无法导出），蓝色需要确认（图层名像固定素材的图片，同一张图只提示一次），并汇总用到的字体。其余图片（封面、视频画面、页面底图等，多由后端下发）和不明确的形状单独列为“一般不用处理”，不计入待确认；这是按图层名和尺寸推测的，固定图片请起能看出用途的名字，如“默认头像”。一次最多检查 200 个设计稿。

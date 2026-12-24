@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "moonvy": {
-      "command": "bunx",
-      "args": ["--bun", "moonvy-mcp-final"],
+      "command": "npx",
+      "args": ["-y", "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.0.0"],
       "env": {
         "MOONVY_TOKEN": "<your-token>"
       }

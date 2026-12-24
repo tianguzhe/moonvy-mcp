@@ -25,5 +25,8 @@ bun run test:e2e
 
 ## 发布 / Release
 
-1. 更新 `CHANGELOG.md` 并提交：`chore(release): vX.Y.Z`。 / Update `CHANGELOG.md` and commit.
-2. 运行 `bun publish`，发布前会自动执行类型检查、lint 和测试。 / Run `bun publish`; checks and tests run automatically first.
+`master` 只放源码；`release` 分支只放构建好的文件，`npx` 和 `bunx` 从它的标签运行。 / `master` holds the source; `release` holds only built files, and `npx` / `bunx` run from its tags.
+
+1. 更新 `package.json` 的版本号、`CHANGELOG.md` 以及 README 和 `examples/` 中的 `#vX.Y.Z`，提交：`chore(release): vX.Y.Z`。 / Update the version, the changelog and the `#vX.Y.Z` references, then commit.
+2. 运行 `bun run prepublishOnly`，全部通过后再继续。 / Run `bun run prepublishOnly` and continue only if everything passes.
+3. 运行 `npm pack --ignore-scripts`，用包内 `package/` 的内容整体替换 `release` 分支的文件并提交，打上标签 `vX.Y.Z`，推送分支和标签。已发布的标签不要移动。 / Replace the files on `release` with the packed `package/` contents, commit, tag `vX.Y.Z` and push both. Never move a published tag.

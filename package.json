@@ -1,6 +1,6 @@
 {
   "name": "moonvy-mcp-final",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Moonvy MCP final: read design layers, styles, tokens, project catalog and export slices. Token via MOONVY_TOKEN env only.",
   "keywords": [
     "design",
