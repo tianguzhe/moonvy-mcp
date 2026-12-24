@@ -73,7 +73,7 @@ tools/design.ts
 core/client.ts        getDesignData(url)
   │ 1. parseMoonvyUrl        Extract projectId / dirId / fileId
   │ 2. POST /anynode/get     Fetch design file metadata
-  │ 3. GET genome URL        Download the design (skipped on a cache hit)
+  │ 3. GET genome URL        Download the design (skipped if cached and unchanged)
   │ 4. parseGenome           Decode plain / gzip / deflate JSON
   ▼
 core/genome/reader.ts

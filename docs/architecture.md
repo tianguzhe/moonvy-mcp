@@ -72,7 +72,7 @@ tools/design.ts
 core/client.ts        getDesignData(url)
   │ 1. parseMoonvyUrl        解析 projectId / dirId / fileId
   │ 2. POST /anynode/get     取得设计文件元数据
-  │ 3. GET genome URL        下载设计数据（命中缓存则跳过）
+  │ 3. GET genome URL        下载设计数据（版本未变且在缓存有效期内则跳过）
   │ 4. parseGenome           原样 / gzip / deflate 解码为 JSON
   ▼
 core/genome/reader.ts

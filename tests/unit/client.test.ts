@@ -151,6 +151,75 @@ describe("getDesignData", () => {
     expect(requests.filter((r) => r.url === GENOME_URL)).toHaveLength(2);
   });
 
+  it("rechecks the design version and only downloads the genome again when it changed", async () => {
+    let now = 0;
+    let node: object = { ...fileNode, meta: { fileMD5: "a" }, name: "v1" };
+    const { fetch, requests } = moonvyFetch({
+      [`${API}/anynode/get`]: () => jsonResponse({ data: { node } }),
+    });
+    const client = createMoonvyClient({ ...deps(fetch), now: () => now });
+    const count = (url: string) => requests.filter((request) => request.url === url).length;
+    const first = await client.getDesignData(FILE_URL);
+
+    // 刚确认过版本，短时间内不再请求。
+    now = 4_999;
+    await client.getDesignData(FILE_URL);
+    expect(count(`${API}/anynode/get`)).toBe(1);
+
+    // 内容未变：元数据更新，genome 沿用同一对象（读取器缓存以它为键）。
+    now = 5_000;
+    node = { ...node, name: "renamed" };
+    const same = await client.getDesignData(FILE_URL);
+    expect(same.node.name).toBe("renamed");
+    expect(same.genome).toBe(first.genome);
+    expect(count(GENOME_URL)).toBe(1);
+
+    now = 10_000;
+    node = { ...node, meta: { fileMD5: "b" } };
+    expect((await client.getDesignData(FILE_URL)).genome).not.toBe(first.genome);
+    expect(count(GENOME_URL)).toBe(2);
+    expect(client.getCacheStats().design).toMatchObject({ entries: 1, hits: 2, misses: 2 });
+  });
+
+  it("downloads the genome again after the TTL even if the version looks unchanged", async () => {
+    let now = 0;
+    const { fetch, requests } = moonvyFetch();
+    const client = createMoonvyClient({ ...deps(fetch), now: () => now });
+    // 反复确认版本不能延长有效期，否则版本字段失灵时会一直返回旧稿。
+    for (now = 0; now <= 60_000; now += 10_000) await client.getDesignData(FILE_URL);
+    expect(requests.filter((request) => request.url === GENOME_URL)).toHaveLength(2);
+  });
+
+  it("ignores changing signatures in the genome URL", async () => {
+    let now = 0;
+    const { fetch, requests } = createFakeFetch((request) =>
+      request.url.startsWith(GENOME_URL)
+        ? jsonResponse(sampleGenome)
+        : jsonResponse({
+            data: {
+              node: { ...fileNode, files: { genome: { url: `${GENOME_URL}?sign=${now}` } } },
+            },
+          }),
+    );
+    const client = createMoonvyClient({ ...deps(fetch), now: () => now });
+    await client.getDesignData(FILE_URL);
+    now = 10_000;
+    await client.getDesignData(FILE_URL);
+    expect(requests.filter((request) => request.url.startsWith(GENOME_URL))).toHaveLength(1);
+  });
+
+  it("reloads only the requested design when fresh data is required", async () => {
+    const { fetch, requests } = moonvyFetch();
+    const client = createMoonvyClient(deps(fetch));
+    const other = "https://moonvy.com/project/p/d/other";
+    await client.getDesignData(FILE_URL);
+    await client.getDesignData(other);
+    await client.getDesignData(FILE_URL, { fresh: true });
+    expect(requests.filter((request) => request.url === GENOME_URL)).toHaveLength(3);
+    await client.getDesignData(other);
+    expect(requests).toHaveLength(6);
+  });
+
   it("does not cache a load that was in flight when the cache was cleared", async () => {
     let name = "old";
     let release = (): void => undefined;

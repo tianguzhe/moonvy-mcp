@@ -21,6 +21,10 @@ export interface CatalogEntry {
   url: string;
   projectId: string;
   parentId: string | null;
+  /** 所在文件夹的名称，用于区分同名设计稿；未知时为 null，旧版索引没有该字段。 */
+  folder?: string | null;
+  /** 设计稿在月维上的更新时间；旧版索引没有该字段。 */
+  updatedAt?: string | null;
   aliases: string[];
   tags: string[];
   lastSyncedAt: string;
@@ -128,8 +132,11 @@ export const syncCatalog = async (
     return sameName.length === 1 ? sameName[0] : undefined;
   };
 
+  const nameById = new Map(nodes.map((node) => [node.id, node.name]));
   const synced: CatalogEntry[] = selected.map((node) => {
     const before = previousById.get(node.id) ?? findReplaced(node);
+    // 只同步某个目录时，列表不含该目录自身，沿用之前记录的名称。
+    const knownFolder = before?.parentId === node.parentId ? before.folder : null;
     return {
       id: node.id,
       name: node.name,
@@ -137,6 +144,8 @@ export const syncCatalog = async (
       url: node.url,
       projectId: node.projectId,
       parentId: node.parentId,
+      folder: (node.parentId && nameById.get(node.parentId)) || (knownFolder ?? null),
+      updatedAt: node.updatedAt,
       aliases: before?.aliases ?? [],
       tags: before?.tags ?? [],
       lastSyncedAt: syncedAt,

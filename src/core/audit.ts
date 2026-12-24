@@ -17,9 +17,7 @@ export interface AuditIssue {
 
 export interface DesignAudit {
   design: Omit<DesignMeta, "frames">;
-  frames: Array<
-    DesignMeta["frames"][number] & { orientation: "portrait" | "landscape" | "square" }
-  >;
+  frames: Array<DesignMeta["frames"][number] & { orientation: ReturnType<typeof orientationOf> }>;
   units: { platform: Platform; sourceUnit: "px"; unit: string; scale: number };
   missingImages: ReturnType<typeof findMissingImages>["images"];
   slices: ReturnType<typeof listSlices>;
@@ -34,6 +32,17 @@ export interface DesignAudit {
     truncated: boolean;
   };
 }
+
+export const orientationOf = ({
+  width,
+  height,
+}: {
+  width: number;
+  height: number;
+}): "portrait" | "landscape" | "square" => {
+  if (width === height) return "square";
+  return width > height ? "landscape" : "portrait";
+};
 
 const nameOf = (node: GenomeNode): string => stringify(node.name, "Untitled");
 /** 越界容差（源 px），吸收取整误差。 */
@@ -57,15 +66,7 @@ export const auditDesign = (
   platform: Platform,
 ): DesignAudit => {
   const { frames: metaFrames, ...meta } = reader.extractDesignMeta(design.node);
-  const frames = metaFrames.map((frame) => ({
-    ...frame,
-    orientation:
-      frame.width === frame.height
-        ? ("square" as const)
-        : frame.width > frame.height
-          ? ("landscape" as const)
-          : ("portrait" as const),
-  }));
+  const frames = metaFrames.map((frame) => ({ ...frame, orientation: orientationOf(frame) }));
   const { nodes: rows, truncated } = reader.flatten({
     maxNodes: TRAVERSAL_LIMITS.hardMaxNodes,
     includeHidden: true,

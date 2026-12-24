@@ -20,7 +20,7 @@ export const registerCacheTools: ToolModule = (server, { client, assetCache, ass
     {
       title: "Clear Moonvy runtime caches",
       description:
-        "Clear the in-memory design, directory and asset caches. Call it when a design changed in Moonvy and must be fetched again.",
+        "Clear the in-memory design, directory and asset caches. Rarely needed: re-uploaded designs are detected within seconds. Call it when a folder listing (cached for 30 seconds) or a design still looks outdated.",
       inputSchema: {},
       annotations: {
         readOnlyHint: false,

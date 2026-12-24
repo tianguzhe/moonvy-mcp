@@ -52,6 +52,22 @@ const nodes = [
 ];
 
 describe("catalog", () => {
+  it("stores the folder name and update time, keeping a folder name it can no longer see", async () => {
+    const dated = nodes.map((node) => ({ ...node, updatedAt: "2026-11-17T08:15:15.678Z" }));
+    await syncCatalog(dir, "https://moonvy.com/project/p1", dated);
+    expect((await searchCatalog(dir, "首页"))[0]).toMatchObject({
+      folder: "目录",
+      updatedAt: "2026-11-17T08:15:15.678Z",
+    });
+    // 只同步目录时，列表中没有目录自身的名称。
+    const inside = dated.filter((node) => node.parentId === "d1");
+    await syncCatalog(dir, "https://moonvy.com/project/p1/d1", inside);
+    expect((await searchCatalog(dir, "首页"))[0]).toMatchObject({ folder: "目录" });
+    const moved = inside.map((node) => ({ ...node, parentId: "d2" }));
+    await syncCatalog(dir, "https://moonvy.com/project/p1/d2", moved);
+    expect((await searchCatalog(dir, "首页"))[0]).toMatchObject({ folder: null });
+  });
+
   it("syncs only design nodes and searches by exact/alias/contains", async () => {
     const result = await syncCatalog(dir, "https://moonvy.com/project/p1", nodes);
     expect(result.count).toBe(2);

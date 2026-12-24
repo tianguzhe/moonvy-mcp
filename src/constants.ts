@@ -11,6 +11,8 @@ export const MOONVY_SITE_ORIGIN = "https://moonvy.com";
 
 /** genome 缓存有效期。 */
 export const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000;
+/** 确认过设计稿版本后，多久之内不再重复确认；一次还原通常会连续调用多个工具。 */
+export const DESIGN_RECHECK_MS = 5_000;
 /** 设计数据缓存条数上限。 */
 export const DEFAULT_MAX_DESIGN_CACHE_ENTRIES = 16;
 /** genome 大小上限（字节）。 */

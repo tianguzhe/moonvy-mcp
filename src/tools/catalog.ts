@@ -1,10 +1,12 @@
 import { z } from "zod";
 
 import { TRAVERSAL_LIMITS } from "../constants";
-import { searchCatalog, syncCatalog } from "../core/catalog";
+import { orientationOf } from "../core/audit";
+import { searchCatalog, syncCatalog, type CatalogMatch } from "../core/catalog";
 import { diffDesign } from "../core/diff";
 import { recordMissingImages } from "../core/missingImages";
-import { MoonvyError } from "../errors";
+import { MoonvyError, toErrorMessage } from "../errors";
+import { DOWNLOAD_CONCURRENCY, mapConcurrent } from "../utils/concurrency";
 import { loadDesign } from "./load";
 import { serialize, textTool, tool } from "./response";
 import {
@@ -20,7 +22,29 @@ import {
   workspaceDirSchema,
 } from "./schemas";
 import { renderTree } from "./tree";
-import type { ToolModule } from "./types";
+import type { ToolContext, ToolModule } from "./types";
+
+/** 列出供模型挑选的候选。只有同名的设计稿才读取画板尺寸，其余凭名称即可区分，不必下载。 */
+const describeCandidates = (
+  context: ToolContext,
+  matches: readonly CatalogMatch[],
+): Promise<object[]> =>
+  mapConcurrent(matches, DOWNLOAD_CONCURRENCY, async (match) => {
+    const { id, name, url, score, folder, updatedAt } = match;
+    const candidate = { id, name, url, score, folder, updatedAt };
+    if (matches.filter((other) => other.name === name).length < 2) return candidate;
+    try {
+      const { design, reader } = await loadDesign(context, url);
+      const { frames, frameCount } = reader.extractDesignMeta(design.node);
+      const [frame] = frames;
+      if (!frame) return { ...candidate, frameCount };
+      const { width, height } = frame;
+      return { ...candidate, frameCount, width, height, orientation: orientationOf(frame) };
+    } catch (error) {
+      // 尺寸只是辅助信息，读取失败不应让其他候选也无法返回。
+      return { ...candidate, sizeError: toErrorMessage(error) };
+    }
+  });
 
 /** 项目索引工具：sync / search / get_tree_by_name。 */
 export const registerCatalogTools: ToolModule = (server, context) => {
@@ -78,7 +102,7 @@ export const registerCatalogTools: ToolModule = (server, context) => {
     {
       title: "Get Moonvy layer tree by design name",
       description:
-        "Resolve a design by name/alias from the local catalog and return its styled layer tree. Returns not_found, or ambiguous with candidates when several designs match or the name only matches partially; call again with the exact name or ID of a candidate.",
+        "Resolve a design by name/alias from the local catalog and return its styled layer tree. Returns not_found, or ambiguous with candidates when several designs match or the name only matches partially; call again with the exact name or ID of a candidate. Candidates sharing a name also carry folder, updatedAt, width, height and orientation; if that does not settle it, compare them with moonvy_get_screenshot or ask the user.",
       inputSchema: {
         name: z.string().min(1).describe("Design name or alias from the catalog."),
         workspaceDir: workspaceDirSchema,
@@ -117,12 +141,7 @@ export const registerCatalogTools: ToolModule = (server, context) => {
           return serialize({
             status: "ambiguous",
             name,
-            candidates: tied.map((match) => ({
-              id: match.id,
-              name: match.name,
-              url: match.url,
-              score: match.score,
-            })),
+            candidates: await describeCandidates(context, tied),
           });
         }
         if (!top.url) throw new MoonvyError("NOT_FOUND", `Catalog entry ${top.name} has no URL.`);
@@ -179,8 +198,8 @@ export const registerCatalogTools: ToolModule = (server, context) => {
     },
     tool(async ({ url, workspaceDir, saveBaseline }) => {
       // 对比的目的就是发现刚上传的改动，不能使用缓存。
-      context.client.clearCache();
-      return diffDesign(workspaceDir, await context.client.getDesignData(url), saveBaseline);
+      const design = await context.client.getDesignData(url, { fresh: true });
+      return diffDesign(workspaceDir, design, saveBaseline);
     }),
   );
 };

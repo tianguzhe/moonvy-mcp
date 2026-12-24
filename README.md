@@ -72,7 +72,7 @@ tool_timeout_sec = 180
 | `moonvy_compare_screenshot`    | 将本地实现截图与 Moonvy 渲染预览做像素对比，列出差异最大的区域                         |
 | `moonvy_sync_project`          | 同步项目索引到 `<workspace>/.moonvy-mcp/catalog.json`                                  |
 | `moonvy_search_designs`        | 按名字/别名/标签搜索引（离线）                                                         |
-| `moonvy_get_tree_by_name`      | 按名字取样式树；重名返回 ambiguous 候选                                                |
+| `moonvy_get_tree_by_name`      | 按名字取样式树；重名返回候选，附文件夹、更新时间和尺寸                                 |
 | `moonvy_record_missing_images` | 把未标切图、没有源文件的图片和图标记录到 `<workspace>/.moonvy-mcp/missing-images.json` |
 | `moonvy_diff_design`           | 与上次保存的基准对比，列出新增、删除和改动的图层及新旧值                               |
 | `moonvy_cache_stats`           | 查看设计缓存和目录缓存的条目数、累计命中数、未命中数与并发去重次数                     |
@@ -87,7 +87,7 @@ tool_timeout_sec = 180
    - 再把区块的图层 ID 作为 `nodeId` 传给 `moonvy_get_ui_spec` 精读，逐块实现；需要放大看时用 `moonvy_get_screenshot`。
    - 以返回的精确值为准，别靠看图猜；容器带 `layout` 时按行列、间距和内边距实现，不要照抄绝对坐标；真实颜色常在子节点 `bg`/`text`/`Path` 上。
 4. 切图：`moonvy_list_slices` → `moonvy_export_slices`。倍率相对逻辑尺寸，2x 稿里 28px 的图标在 `scales: [1]` 下为 14px。
-5. 缺图跟进：不自制近似图，也不把渲染快照当作源文件。`moonvy_get_ui_spec` 会在 `missingImages` 列出没有源文件的图片和图标，并明确返回 `sourceAvailable`、`sliceAvailable`、`snapshotAvailable`、`implementationAllowed` 与 `visualComparisonAllowed`；传入 `workspaceDir` 时自动更新 `<workspaceDir>/.moonvy-mcp/missing-images.json`；代码中只留同尺寸空位，快照只用于视觉对照；也可用 `moonvy_record_missing_images` 显式记录；图标按图层名识别，遗漏的用 `nodeIds` 补充；设计师标为切图并重新上传后再次运行，该设计稿的记录会自动移除（缓存 5 分钟，可先 `moonvy_clear_cache`）。
+5. 缺图跟进：不自制近似图，也不把渲染快照当作源文件。`moonvy_get_ui_spec` 会在 `missingImages` 列出没有源文件的图片和图标，并明确返回 `sourceAvailable`、`sliceAvailable`、`snapshotAvailable`、`implementationAllowed` 与 `visualComparisonAllowed`；传入 `workspaceDir` 时自动更新 `<workspaceDir>/.moonvy-mcp/missing-images.json`；代码中只留同尺寸空位，快照只用于视觉对照；也可用 `moonvy_record_missing_images` 显式记录；图标按图层名识别，遗漏的用 `nodeIds` 补充；设计师标为切图并重新上传后再次运行，该设计稿的记录会自动移除。
 6. 复用组件：给 `moonvy_get_ui_spec` / `moonvy_get_tree` 传 `workspaceDir`，按 `.moonvy-mcp/components.json` 返回 `codeComponents`，见下文。
 7. 设计稿更新：实现完成后调用 `moonvy_diff_design` 保存基准；设计师重新上传后再次调用，只改有变化的部分，完成后传 `saveBaseline: true` 更新基准。
 8. 全量读取：`moonvy_get_folder_layers` 扫描整个文件夹；默认最多返回 2000 个图层，可用 `maxTotalNodes` 调整，并发最多 8。
@@ -140,7 +140,7 @@ tool_timeout_sec = 180
 | `MOONVY_RPX_SCALE`                     | 否   | 固定 `1px = N rpx` 系数                                                                                           |
 | `MOONVY_PLATFORM`                      | 否   | 默认目标平台：`web`（默认）/ `android` / `ios`                                                                    |
 | `MOONVY_DESIGN_RATIO`                  | 否   | 设计稿倍率，如 `2`；默认读取设计稿元数据，仅用于 Android / iOS                                                    |
-| `MOONVY_CACHE_TTL_MS`                  | 否   | genome 缓存，默认 300000                                                                                          |
+| `MOONVY_CACHE_TTL_MS`                  | 否   | genome 缓存，默认 300000；设计稿有新版本时会提前重新下载                                                          |
 | `MOONVY_MAX_GENOME_BYTES`              | 否   | 下载上限，默认 50MB                                                                                               |
 | `MOONVY_MAX_GENOME_UNCOMPRESSED_BYTES` | 否   | 解压后上限，默认 200MB                                                                                            |
 | `MOONVY_DEBUG`                         | 否   | `1` 输出调试日志到 stderr                                                                                         |

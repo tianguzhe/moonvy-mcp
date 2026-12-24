@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 读取设计稿时先确认版本（5 秒内不重复确认），重新上传后无需清缓存即可读到新稿，未变化时不再下载；`moonvy_diff_design` 只刷新所对比的设计稿，不再清空全部缓存
+- 索引新增 `folder` 与 `updatedAt`；`moonvy_get_tree_by_name` 的候选附带这两项，同名设计稿另附画板数、尺寸与方向（需重新运行 `moonvy_sync_project`）
 - 修复目录列表最后一页超出 `limit` 时未标 `truncated`，导致 `moonvy_sync_project` 误删未列出的设计稿及其 tags、aliases
 - **行为变更**：`moonvy_sync_project` 传目录链接时只更新该目录，保留同一项目其他目录的条目
 - 修复 `moonvy_compare_screenshot` 拒绝 100 字符以内的文件路径、无法识别 JPEG base64、拉伸变形后仍得高分、透明区域按黑色比较；**返回结构变更**：`similarity` 改为相同像素占比，新增 `sameAspectRatio` 与 `worstRegions`，移除 `meanAbsoluteError`

@@ -4,6 +4,7 @@ import type { MoonvyConfig } from "../config";
 import {
   API_TIMEOUT_MS,
   DEFAULT_MAX_DESIGN_CACHE_ENTRIES,
+  DESIGN_RECHECK_MS,
   DOWNLOAD_STALL_MS,
   DOWNLOAD_TIMEOUT_MS,
   LISTING_LIMITS,
@@ -49,8 +50,11 @@ export interface MoonvyClient {
   fetchNodeFull: (projectId: string, nodeId: string) => Promise<JsonObject>;
   /** 列出项目或目录下的文件夹与文件。 */
   listProjectNodes: (url: string, options?: ListingOptions) => Promise<ProjectNodeListing>;
-  /** 加载设计文件的元数据与 genome，genome 会缓存。 */
-  getDesignData: (url: string) => Promise<DesignData>;
+  /**
+   * 加载设计文件的元数据与 genome。genome 会缓存，版本变化时重新下载；
+   * `fresh` 为 true 时丢弃该设计稿的缓存，直接重新下载。
+   */
+  getDesignData: (url: string, options?: { fresh?: boolean }) => Promise<DesignData>;
   /** 清空 genome 缓存。 */
   clearCache: () => void;
   /** 返回缓存命中与并发去重统计，不包含设计内容或凭据。 */
@@ -167,6 +171,22 @@ const normalizeListItem = (
   };
 };
 
+/** 取出 genome 的下载地址，目录等没有 genome 的节点返回 null。 */
+const genomeUrlOf = (node: JsonObject): string | null =>
+  getString(asRecord(asRecord(asRecord(node.files).genome)).url) ??
+  getString(asRecord(asRecord(asRecord(node.file).genome)).url);
+
+/**
+ * 设计稿内容的版本标识。`versionLastNo` 只有部分设计稿才有，因此同时比较地址与文件摘要；
+ * 地址去掉查询参数，避免签名变化被当成新版本。
+ */
+const revisionOf = (node: JsonObject, genomeUrl: string): string =>
+  JSON.stringify([
+    genomeUrl.split("?")[0],
+    asRecord(node.meta).fileMD5 ?? null,
+    node.versionLastNo ?? null,
+  ]);
+
 /** 解码 genome，依次尝试原文、gzip、deflate。 */
 export const parseGenome = (
   bytes: Uint8Array,
@@ -200,7 +220,14 @@ export const createMoonvyClient = ({
   fetchImpl = globalThis.fetch,
   now = Date.now,
 }: MoonvyClientDependencies): MoonvyClient => {
+  /** 刚确认过版本的设计稿，有效期内直接返回。 */
   const designCache: TtlCache<string, DesignData> = createTtlCache<string, DesignData>({
+    ttlMs: Math.min(config.cacheTtlMs, DESIGN_RECHECK_MS),
+    maxEntries: DEFAULT_MAX_DESIGN_CACHE_ENTRIES,
+    now,
+  });
+  /** 已下载的 genome，有效期从下载时算起、不因确认版本而延长，以防版本标识失灵时一直返回旧稿。 */
+  const genomeCache = createTtlCache<string, { revision: string; genome: Genome }>({
     ttlMs: config.cacheTtlMs,
     maxEntries: DEFAULT_MAX_DESIGN_CACHE_ENTRIES,
     now,
@@ -374,7 +401,10 @@ export const createMoonvyClient = ({
     }
   };
 
-  const getDesignData = async (url: string): Promise<DesignData> => {
+  const getDesignData = async (
+    url: string,
+    { fresh = false }: { fresh?: boolean } = {},
+  ): Promise<DesignData> => {
     const startedAt = designTelemetry.startRequest();
     let failed = false;
     try {
@@ -388,34 +418,47 @@ export const createMoonvyClient = ({
       }
 
       const cacheKey = ids.cleanUrl;
+      if (fresh) {
+        designCache.delete(cacheKey);
+        genomeCache.delete(cacheKey);
+        designInflight.delete(cacheKey);
+      }
       const cached = designCache.get(cacheKey);
       if (cached) {
         designTelemetry.recordHit();
         return cached;
       }
-      designTelemetry.recordMiss();
       const pending = designInflight.get(cacheKey);
       if (pending) {
+        designTelemetry.recordMiss();
         designTelemetry.recordInflightDedupe();
         return pending;
       }
-      const load = (async (): Promise<DesignData> => {
+      const loadLatest = async (): Promise<DesignData> => {
         const node = await fetchNodeFull(ids.projectId, nodeId);
-        const genomeUrl =
-          getString(asRecord(asRecord(asRecord(node.files).genome)).url) ??
-          getString(asRecord(asRecord(asRecord(node.file).genome)).url);
+        const genomeUrl = genomeUrlOf(node);
         if (!genomeUrl) {
           throw new MoonvyError(
             "NOT_FOUND",
             "The selected Moonvy node has no genome file. It may be a folder instead of a design file.",
           );
         }
-        return { ids, node, genome: await fetchGenome(genomeUrl) };
-      })();
+        const revision = revisionOf(node, genomeUrl);
+        const known = genomeCache.get(cacheKey);
+        if (known?.revision === revision) {
+          designTelemetry.recordHit();
+          return { ids, node, genome: known.genome };
+        }
+        designTelemetry.recordMiss();
+        const genome = await fetchGenome(genomeUrl);
+        // 同目录列表：清空缓存之前发起的加载不能写回。
+        if (designInflight.get(cacheKey) === load) genomeCache.set(cacheKey, { revision, genome });
+        return { ids, node, genome };
+      };
+      const load: Promise<DesignData> = loadLatest();
       designInflight.set(cacheKey, load);
       try {
         const design = await load;
-        // 同目录列表：清空缓存之前发起的加载不能写回。
         if (designInflight.get(cacheKey) === load) designCache.set(cacheKey, design);
         return design;
       } finally {
@@ -436,12 +479,13 @@ export const createMoonvyClient = ({
     getDesignData,
     clearCache: () => {
       designCache.clear();
+      genomeCache.clear();
       designInflight.clear();
       listingCache.clear();
       listingInflight.clear();
     },
     getCacheStats: () => ({
-      design: designTelemetry.snapshot(designCache.size),
+      design: designTelemetry.snapshot(genomeCache.size),
       listing: listingTelemetry.snapshot(listingCache.size),
     }),
   };

@@ -356,6 +356,50 @@ describe("MCP server", () => {
     await rm(workspaceDir, { recursive: true, force: true });
   });
 
+  it("describes same-named designs so the right one can be picked", async () => {
+    const workspaceDir = await mkdtemp(join(tmpdir(), "moonvy-same-name-"));
+    const updatedAt = "2026-11-17T08:15:15.678Z";
+    const list = [
+      { id: "d", type: "dir", name: "旧版" },
+      ...["f1", "f2"].map((id) => ({ id, type: "design", name: "搜索", parentId: "d", updatedAt })),
+      { id: "f3", type: "design", name: "搜索结果", parentId: "d", updatedAt },
+    ];
+    const loaded: string[] = [];
+    const client = await connect((request) => {
+      if (request.url === `${API}/anynode/list`) {
+        const isRoot = !(request.body as { id?: string }).id;
+        return jsonResponse({ list: isRoot ? list : [], hasNext: false });
+      }
+      if (request.url !== `${API}/anynode/get`) return undefined;
+      const { id } = request.body as { id: string };
+      loaded.push(id);
+      return id === "f2" ? new Response("gone", { status: 404 }) : undefined;
+    });
+    await client.callTool({
+      name: "moonvy_sync_project",
+      arguments: { projectUrl: "https://moonvy.com/project/p", workspaceDir },
+    });
+    const find = async (name: string) =>
+      payload<{ status: string; candidates: Record<string, unknown>[] }>(
+        await client.callTool({
+          name: "moonvy_get_tree_by_name",
+          arguments: { name, workspaceDir },
+        }),
+      );
+    const { status, candidates } = await find("搜索");
+    expect(status).toBe("ambiguous");
+    expect(candidates).toMatchObject([
+      { id: "f1", folder: "旧版", updatedAt, width: 375, orientation: "portrait" },
+      { id: "f2", folder: "旧版", updatedAt, sizeError: expect.stringContaining("404") },
+    ]);
+    // 名称不同的候选不需要尺寸，也就不必下载。
+    loaded.length = 0;
+    expect((await find("结果")).candidates).toMatchObject([{ id: "f3", folder: "旧版" }]);
+    expect(loaded).toEqual([]);
+    await client.close();
+    await rm(workspaceDir, { recursive: true, force: true });
+  });
+
   it("reads every design in a folder with bounded output", async () => {
     const folderUrl = "https://moonvy.com/project/p/d";
     const client = await connect((request) => {
