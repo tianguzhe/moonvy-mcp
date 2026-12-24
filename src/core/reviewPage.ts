@@ -14,17 +14,18 @@ export const KINDS = {
     action: "检查切图范围和图层是否完整，再重新上传月维。",
   },
   picture: {
-    title: "固定图片没标切图",
-    action: "图层名像是固定素材。标为切图后重新上传；如果由后端下发，可以忽略。",
+    title: "图片没标切图",
+    action: "开发拿不到源文件。固定不变的图请标为切图后重新上传；如果由后端下发，点“不用改”。",
+  },
+  outline: {
+    title: "形状不明确",
+    action:
+      "月维没有记录轮廓，开发可能画成方块。如果是矩形或椭圆，点“不用改”；其他形状请标为切图后重新上传。",
   },
   dynamic: {
     title: "其他图片，一般不用处理",
     action:
       "多为后端下发的封面、头像、视频画面，或弹窗下方的页面底图。这是推测的，如果有固定不变的图，请标为切图。",
-  },
-  outline: {
-    title: "形状不明确，一般不用处理",
-    action: "月维没有记录轮廓。如果不是矩形或椭圆，请标为切图，否则开发可能画成方块。",
   },
 } as const;
 
@@ -35,9 +36,9 @@ const MAX_NAMED_DESIGNS = 5;
 const MAX_FEATURED = 8;
 
 export const kindClass = (kind: ReviewKind): "must" | "ask" | "guess" =>
-  kind === "icon" || kind === "slice" ? "must" : kind === "picture" ? "ask" : "guess";
+  kind === "icon" || kind === "slice" ? "must" : kind === "dynamic" ? "guess" : "ask";
 
-/** 各类问题的数量；各设计稿里的同一个图标只算一个。 */
+/** 各类问题的数量；重复的只算一个。 */
 export const countKinds = (designs: readonly DesignReview[]): Record<ReviewKind, number> => {
   const counts = { icon: 0, slice: 0, picture: 0, outline: 0, dynamic: 0 };
   const seen = new Set<string>();
@@ -404,7 +405,7 @@ interface Place {
   item: ReviewItem;
 }
 
-/** 一件要处理的事；同一个图标出现在多处时合为一件。 */
+/** 一件要处理的事；相同的内容出现在多处时合为一件。 */
 interface Task {
   number: number;
   places: [Place, ...Place[]];
@@ -475,7 +476,7 @@ const renderBoards = (
 
 const renderPlaces = ({ places }: Task, current: string): string =>
   places.length > 1
-    ? `<div class="places">同一个图标，处理一次即可。出现在 ${places.length} 处：<ul>${places.map(({ at, design }) => `<li><a href="#${at}"${at === current ? ' aria-current="true"' : ""}>${titleOf(design)}</a></li>`).join("")}</ul></div>`
+    ? `<div class="places">${places[0]?.item.kind === "icon" ? "同一个图标，处理一次即可" : "名称和尺寸相同，请逐处看一眼"}。出现在 ${places.length} 处：<ul>${places.map(({ at, design }) => `<li><a href="#${at}"${at === current ? ' aria-current="true"' : ""}>${titleOf(design)}</a></li>`).join("")}</ul></div>`
     : "";
 
 const renderPanel = (design: DesignReview, index: number, tasks: TaskIndex): string => {
@@ -546,7 +547,7 @@ export const renderReview = (
 ): string => {
   const counts = countKinds(designs);
   const must = counts.icon + counts.slice;
-  const ask = counts.picture;
+  const ask = counts.picture + counts.outline;
   /** 要改的在前，其次要确认的，没查成的紧随其后，不能混在没问题的里面。 */
   const rank = (design: DesignReview): number => {
     const classes = new Set(design.items.map(({ kind }) => kindClass(kind)));

@@ -41,7 +41,7 @@ export interface ReviewItem {
   boxes: ReviewBox[];
   /** 图层的局部放大图；取不到时省略。 */
   closeup?: string;
-  /** 相同的值表示各设计稿里的同一个图标，只需处理一次；没有重复时省略。 */
+  /** 相同的值表示同一个图标、图片或形状，只需处理一次；没有重复时省略。 */
   group?: string;
 }
 
@@ -108,10 +108,11 @@ const COVER_RATIO = 0.75;
 const COVER_TOLERANCE = 0.02;
 
 /**
- * 图片不需要 UI 处理的推测依据；图层名表明是固定素材时返回 null。
+ * 图片不需要 UI 处理的推测依据；没有依据或图层名表明是固定素材时返回 null，由 UI 确认。
  *
  * Designs do not record which pictures are runtime content, so this is a guess. It only moves an
  * item to a separate group and never drops it, because a wrong guess would hide missing artwork.
+ * Without a reason the designer is asked: a real treasure chest and gift box were just named 位图.
  */
 const dynamicReason = (
   { name, width, height }: { name: string; width: number; height: number },
@@ -127,7 +128,7 @@ const dynamicReason = (
   if (Math.abs(ratio - COVER_RATIO) <= COVER_TOLERANCE) return "3:4 封面比例";
   // 不标准的比例单独出现时可能是插画，重复出现才像列表封面。
   if (repeats > 1 && ratio >= 0.6 && ratio <= 0.85) return "同尺寸竖图重复出现，像列表封面";
-  return "没有判断依据，扫一眼即可";
+  return null;
 };
 
 /**
@@ -359,53 +360,43 @@ export const reviewDesign = async (
   };
 };
 
-/** 默认头像之类的固定图会出现在很多设计稿里，只在第一个里要求确认，其余归到一般不用处理。 */
-export const askOnce = (designs: readonly DesignReview[]): DesignReview[] => {
-  const seen = new Map<string, string>();
-  return designs.map((design) => ({
-    ...design,
-    items: design.items.map((item): ReviewItem => {
-      if (item.kind !== "picture") return item;
-      const first = seen.get(item.name);
-      // 同一个稿内尺寸不同的同名图也只提示一次。
-      if (first === undefined) {
-        seen.set(item.name, design.name);
-        return item;
-      }
-      return {
-        ...item,
-        kind: "dynamic",
-        detail: `${item.detail}，与「${first}」中的同名图一起处理`,
-      };
-    }),
-  }));
-};
-
+/** 切图问题与图层自身的导出设置有关，不合并；推测类不需要逐个处理。 */
+const GROUPED_KINDS = new Set<ReviewKind>(["icon", "picture", "outline"]);
 const FINGERPRINT_SIZE = 16;
 /** 每格颜色允许的差异（0–255）；同一图标实测在 13 以内，被别的图层盖住一角时超过 200。 */
 const FINGERPRINT_TOLERANCE = 32;
 
+/** 不比较画面时用空指纹，彼此总是相同。 */
+const NO_PIXELS = Buffer.alloc(0);
+
+const fingerprintOf = (closeup: string): Promise<Buffer> =>
+  sharp(Buffer.from(closeup.split(",")[1] ?? "", "base64"))
+    .resize(FINGERPRINT_SIZE, FINGERPRINT_SIZE, { fit: "fill" })
+    .removeAlpha()
+    .raw()
+    .toBuffer();
+
 /**
- * 找出各设计稿里的同一个图标，让 UI 只处理一次。
+ * 找出重复的图标、图片和形状，让 UI 只处理一次。
  *
- * Default names such as “编组 5” collide, so the pictures must match as well. Every cell has to be
- * close, not the average: thin icons on the same background differ in only a few cells. A wrong
+ * Default names such as “编组 5” collide, so icons must look the same as well. Every cell has to be close, not the average: thin icons on the same background differ in only a few cells. A wrong
  * match would hide a problem, so doubtful ones stay separate.
+ *
+ * Pictures and shapes only need the same name and size: backgrounds and masks lie under content
+ * that differs per design. The report still lists every place, so nothing is hidden.
  */
-export const groupIcons = async (designs: readonly DesignReview[]): Promise<DesignReview[]> => {
+export const groupSame = async (designs: readonly DesignReview[]): Promise<DesignReview[]> => {
   const known = new Map<string, { pixels: Buffer; items: ReviewItem[] }[]>();
   const result = designs.map((design) => ({
     ...design,
     items: design.items.map((item) => ({ ...item })),
   }));
   for (const item of result.flatMap(({ items }) => items)) {
-    if (item.kind !== "icon" || !item.closeup) continue;
-    const pixels = await sharp(Buffer.from(item.closeup.split(",")[1] ?? "", "base64"))
-      .resize(FINGERPRINT_SIZE, FINGERPRINT_SIZE, { fit: "fill" })
-      .removeAlpha()
-      .raw()
-      .toBuffer();
-    const key = `${baseName(item.name)}|${item.detail}`;
+    if (!GROUPED_KINDS.has(item.kind)) continue;
+    const isIcon = item.kind === "icon";
+    if (isIcon && !item.closeup) continue;
+    const pixels = isIcon ? await fingerprintOf(item.closeup ?? "") : NO_PIXELS;
+    const key = `${item.kind}|${baseName(item.name)}|${item.detail}`;
     const candidates = known.get(key) ?? [];
     const match = candidates.find(
       (candidate) =>
@@ -419,12 +410,12 @@ export const groupIcons = async (designs: readonly DesignReview[]): Promise<Desi
   }
   const groups = [...known.values()].flat().filter(({ items }) => items.length > 1);
   for (const [index, { items }] of groups.entries()) {
-    for (const item of items) item.group = `icon-${index}`;
+    for (const item of items) item.group = `same-${index}`;
   }
   return result;
 };
 
-/** 与报告中的问题一致：同一个图标只列一次，附上全部设计稿。 */
+/** 与报告中的问题一致：重复的只列一次，附上全部设计稿。 */
 const problemsOf = (designs: readonly DesignReview[]): ReviewProblem[] => {
   const problems = new Map<string, ReviewProblem>();
   for (const [index, { name, folder, items }] of designs.entries()) {
@@ -495,7 +486,7 @@ export const reviewUrl = async (
     },
   );
   if (errors.length === checked.length) throw errors[0];
-  const designs = await groupIcons(askOnce(checked));
+  const designs = await groupSame(checked);
   await writeFile(output, renderReview(designs, listing), "utf8");
   return {
     designs: designs.length,

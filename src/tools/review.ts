@@ -20,7 +20,7 @@ export const registerReviewTools: ToolModule = (server, context) => {
     {
       title: "Review Moonvy designs",
       description:
-        "Check a design, folder or project for artwork the UI designer must fix, and write one self-contained HTML report that opens offline in any browser. Use it when the user asks to review or check designs (走查), or to re-check after a re-upload: it always reads the latest version. Takes up to a few minutes for large folders. Afterwards give the user the report path and summarize problems: must = has to be fixed, confirm = ask the designer. unlikely counts guesses that usually need no action, and failed designs were not checked, so never report them as fine. It cannot find missing pages, states or wrong copy. The report contains design images: do not upload it anywhere.",
+        "Check a design, folder or project for artwork the UI designer must fix, and write one self-contained HTML report that opens offline in any browser. Use it when the user asks to review or check designs (走查), or to re-check after a re-upload: it always reads the latest version. Takes up to a few minutes for large folders. Afterwards give the user the report path and summarize problems: must = has to be fixed, confirm = ask the designer (a picture that may come from the backend, or a shape that may be a plain rectangle). unlikely counts guesses that usually need no action, and failed designs were not checked, so never report them as fine. It cannot find missing pages, states or wrong copy. The report contains design images: do not upload it anywhere.",
       inputSchema: {
         url: designUrlSchema,
         outputDir: outputDirSchema.describe(
@@ -48,8 +48,8 @@ export const registerReviewTools: ToolModule = (server, context) => {
         failed,
         truncated,
         must: counts.icon + counts.slice,
-        confirm: counts.picture,
-        unlikely: counts.dynamic + counts.outline,
+        confirm: counts.picture + counts.outline,
+        unlikely: counts.dynamic,
         problems: problems.slice(0, MAX_PROBLEMS),
         ...(problems.length > MAX_PROBLEMS
           ? { omittedProblems: problems.length - MAX_PROBLEMS }

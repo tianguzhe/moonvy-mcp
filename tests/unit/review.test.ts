@@ -7,7 +7,7 @@ import { Script } from "node:vm";
 import { describe, expect, it } from "vitest";
 
 import { createGenomeReader } from "../../src/core/genome/reader";
-import { askOnce, groupIcons, reviewDesign, reviewUrl } from "../../src/core/review";
+import { groupSame, reviewDesign, reviewUrl } from "../../src/core/review";
 import { renderReview } from "../../src/core/reviewPage";
 import { MoonvyError } from "../../src/errors";
 import type { DesignData, GenomeNode, ProjectNode } from "../../src/types/moonvy";
@@ -84,7 +84,7 @@ describe("reviewDesign", () => {
         name: "编组",
         boxes: [{ page: 0, left: 10, top: 50, width: 12, height: expect.closeTo(7) }],
       },
-      { kind: "dynamic", name: "矩形", boxes: [{ left: 0 }, { left: 25 }, { left: 50 }] },
+      { kind: "picture", name: "矩形", boxes: [{ left: 0 }, { left: 25 }, { left: 50 }] },
     ]);
     for (const image of [pages[0]?.image, thumb, ...items.map(({ closeup }) => closeup)]) {
       expect(image).toMatch(/^data:image\/jpeg;base64,/);
@@ -115,7 +115,7 @@ describe("reviewDesign", () => {
       ["dynamic", "位图"],
       ["dynamic", "视频画面"],
     ]);
-    // 只有名称表明是固定图的才要 UI 确认。
+    // 没有依据的也要确认：真实的宝箱和礼物图都叫“位图”，归为不用处理就没人补了。
     expect(
       await kindsOf([
         picture("avatar", "默认头像", 0, 60, 80),
@@ -126,11 +126,31 @@ describe("reviewDesign", () => {
     ).toEqual([
       ["picture", "默认头像"],
       ["picture", "背景"],
-      ["dynamic", "位图"],
-      ["dynamic", "图层 16"],
+      ["picture", "位图"],
+      ["picture", "图层 16"],
     ]);
     const [page] = (await review([picture("page", "页面", 0, 200, 400)])).items;
     expect(page?.detail).toContain("铺满画板");
+  });
+
+  it("asks about shapes whose outline is unknown before listing the guesses", async () => {
+    const design = await designOf([
+      cover("video", "视频画面", 0),
+      {
+        id: "tag",
+        name: "矩形",
+        type: "layer",
+        subType: "vector",
+        borderRadius: 0,
+        ...rect(0, 200, 88, 42),
+        fills: [{ type: "color", color: { r: 255, g: 77, b: 181 } }],
+      },
+    ]);
+    const genome = { ...design.genome, meta: { from: "sketch" } };
+    const reader = createGenomeReader(genome, DEFAULT_UNIT_CONFIG);
+    const result = await reviewDesign({ ...design, genome }, reader);
+    expect(result.items.map(({ kind }) => kind)).toEqual(["outline", "dynamic"]);
+    expect(renderReview([result], { truncated: false })).toContain("<h1>1 个需要确认</h1>");
   });
 
   it("reports slices that are cut off or cannot be exported", async () => {
@@ -231,11 +251,11 @@ describe("reviewUrl", () => {
         failed: 1,
         truncated: true,
         icon: 0,
-        picture: 0,
+        picture: 1,
         outline: 0,
         slice: 0,
-        dynamic: 1,
-        problems: [],
+        dynamic: 0,
+        problems: [expect.objectContaining({ level: "confirm", designs: ["短剧 / 书架"] })],
       });
       const html = await readFile(output, "utf8");
       expect(html).not.toContain("<img src=x");
@@ -262,22 +282,6 @@ describe("reviewUrl", () => {
       truncated: false,
     });
     expect(html.indexOf("要改稿")).toBeLessThan(html.indexOf("待确认稿"));
-  });
-
-  it("asks about a fixed picture shared by several designs only once", () => {
-    const design = (name: string) => ({
-      name,
-      url: URL,
-      pages: [],
-      fonts: [],
-      items: [{ kind: "picture" as const, name: "默认头像", detail: "9×9", count: 1, boxes: [] }],
-    });
-    const [first, second] = askOnce([design("会员"), design("我的")]);
-    expect(first?.items[0]?.kind).toBe("picture");
-    expect(second?.items[0]).toMatchObject({
-      kind: "dynamic",
-      detail: expect.stringContaining("会员"),
-    });
   });
 
   it("gives every link in the page a place to go", () => {
@@ -355,7 +359,7 @@ describe("reviewUrl", () => {
         },
       ],
     });
-    const designs = await groupIcons([
+    const designs = await groupSame([
       await icon("季度会员", "#9b7bff"),
       await icon("撞名的稿", "#ff5a4f"),
       await icon("限时会员", "#9a7cfe"),
@@ -372,6 +376,53 @@ describe("reviewUrl", () => {
     // 合并后每一处仍能打开，并共用同一个处理状态。
     expect(html).toContain('data-at="d2-1" data-for="d2-1" data-task="d0-1"');
     expect(html).toContain("出现在 2 处");
+  });
+
+  it("merges pictures and shapes by name and size, never by name alone", async () => {
+    const item = async (
+      kind: "picture" | "outline" | "dynamic",
+      detail: string,
+      color: string,
+    ) => ({
+      kind,
+      name: "位图",
+      detail,
+      count: 1,
+      boxes: [],
+      closeup: await pngDataUrl(20, 20, color),
+    });
+    const design = (items: Awaited<ReturnType<typeof item>>[]) => ({
+      name: "福利页",
+      url: URL,
+      pages: [],
+      fonts: [],
+      items,
+    });
+    const [first, second] = await groupSame([
+      design([
+        await item("picture", "213×213", "#9b7bff"),
+        await item("picture", "59×61", "#9b7bff"),
+        await item("outline", "213×213", "#9b7bff"),
+        await item("dynamic", "213×213", "#9b7bff"),
+      ]),
+      design([
+        // 画面不同也合并：背景和蒙版上面盖着各稿自己的内容。
+        await item("picture", "213×213", "#ff5a4f"),
+        await item("outline", "213×213", "#ff5a4f"),
+      ]),
+    ]);
+    const [chest, gift, shape, guess] = first?.items ?? [];
+    expect(chest?.group).toBeDefined();
+    expect(second?.items.map(({ group }) => group)).toEqual([chest?.group, shape?.group]);
+    expect(shape?.group).not.toBe(chest?.group);
+    expect(gift?.group).toBeUndefined();
+    expect(guess?.group).toBeUndefined();
+    const html = renderReview(
+      [first, second].flatMap((entry) => entry ?? []),
+      { truncated: false },
+    );
+    expect(html).toContain("3 个需要确认");
+    expect(html).toContain("名称和尺寸相同，请逐处看一眼。出现在 2 处");
   });
 
   it("runs only its own script, which must be valid", () => {
