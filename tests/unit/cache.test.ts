@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createAssetCache } from "../../src/core/assets";
 import { createTtlCache } from "../../src/core/cache";
+import { createCacheTelemetry } from "../../src/core/cacheTelemetry";
 
 describe("createTtlCache", () => {
   it("stores and retrieves values", () => {
@@ -23,6 +24,19 @@ describe("createTtlCache", () => {
       expect(cache.get("a")).toBe(1);
       vi.setSystemTime(1000);
       expect(cache.get("a")).toBeUndefined();
+      expect(cache.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not count expired entries in size", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(0);
+      const cache = createTtlCache<string, number>({ ttlMs: 1000 });
+      cache.set("a", 1);
+      vi.setSystemTime(1000);
       expect(cache.size).toBe(0);
     } finally {
       vi.useRealTimers();
@@ -68,10 +82,37 @@ describe("createAssetCache", () => {
       entries: 1,
       hits: 1,
       misses: 1,
+      hitRate: 0.5,
       inflightDedupes: 1,
       requests: 0,
       errors: 0,
       averageLatencyMs: null,
+    });
+  });
+});
+
+describe("createCacheTelemetry", () => {
+  it("keeps one consistent metric shape for cache buckets", () => {
+    let now = 1_000;
+    const telemetry = createCacheTelemetry(() => now);
+    const startedAt = telemetry.startRequest();
+    telemetry.recordHit();
+    telemetry.recordMiss();
+    telemetry.recordInflightDedupe();
+    now += 12;
+    telemetry.finishRequest(startedAt, true);
+
+    expect(telemetry.snapshot(3)).toEqual({
+      entries: 3,
+      hits: 1,
+      misses: 1,
+      hitRate: 0.5,
+      inflightDedupes: 1,
+      requests: 1,
+      errors: 1,
+      averageLatencyMs: 12,
+      lastLatencyMs: 12,
+      lastActivityAt: new Date(1_000).toISOString(),
     });
   });
 });

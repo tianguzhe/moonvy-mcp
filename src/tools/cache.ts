@@ -2,7 +2,7 @@ import { tool } from "./response";
 import type { ToolModule } from "./types";
 
 /** `moonvy_clear_cache`：清空设计稿缓存。 */
-export const registerCacheTools: ToolModule = (server, { client, assetCache }) => {
+export const registerCacheTools: ToolModule = (server, { client, assetCache, assetInflight }) => {
   server.registerTool(
     "moonvy_cache_stats",
     {
@@ -32,6 +32,7 @@ export const registerCacheTools: ToolModule = (server, { client, assetCache }) =
     tool(async () => {
       client.clearCache();
       assetCache.clear();
+      assetInflight.clear();
       return { cleared: true };
     }),
   );

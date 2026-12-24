@@ -8,6 +8,7 @@ import { sanitizeFilename } from "../utils/filename";
 import { resolveOutputDir, writeFileExclusive } from "../utils/fs";
 import { asRecord, getString, isRecord, records, stringify } from "../utils/record";
 import { createTtlCache, type TtlCache } from "./cache";
+import { createCacheTelemetry, type CacheBucketStats } from "./cacheTelemetry";
 import { fillToCss } from "./genome/fill";
 import type { GenomeReader } from "./genome/reader";
 import { isUnslicedBitmap } from "./genome/style";
@@ -29,17 +30,7 @@ const CONTENT_TYPE_EXTENSIONS: readonly [string, string][] = [
 
 const MAX_CACHED_ASSET_BYTES = 10 * 1024 * 1024;
 
-export interface AssetCacheStats {
-  entries: number;
-  hits: number;
-  misses: number;
-  inflightDedupes: number;
-  requests: number;
-  errors: number;
-  averageLatencyMs: number | null;
-  lastLatencyMs: number | null;
-  lastActivityAt: string | null;
-}
+export type AssetCacheStats = CacheBucketStats;
 
 export interface AssetCache {
   get: (url: string) => BytesResponse | undefined;
@@ -53,56 +44,28 @@ export interface AssetCache {
 
 export const createAssetCache = (ttlMs: number, maxEntries = 16): AssetCache => {
   const cache: TtlCache<string, BytesResponse> = createTtlCache({ ttlMs, maxEntries });
-  const metrics = {
-    hits: 0,
-    misses: 0,
-    inflightDedupes: 0,
-    requests: 0,
-    errors: 0,
-    totalLatencyMs: 0,
-    lastLatencyMs: null as number | null,
-    lastActivityAt: null as string | null,
-  };
+  const telemetry = createCacheTelemetry();
   return {
     get: (url) => {
       const value = cache.get(url);
-      if (value) metrics.hits += 1;
-      else metrics.misses += 1;
+      if (value) telemetry.recordHit();
+      else telemetry.recordMiss();
       return value;
     },
     set: (url, response) => {
       if (response.bytes.byteLength <= MAX_CACHED_ASSET_BYTES) cache.set(url, response);
     },
     recordInflightDedupe: () => {
-      metrics.inflightDedupes += 1;
+      telemetry.recordInflightDedupe();
     },
     recordRequest: () => {
-      const startedAt = Date.now();
-      metrics.requests += 1;
-      metrics.lastActivityAt = new Date(startedAt).toISOString();
-      return startedAt;
+      return telemetry.startRequest();
     },
     recordResult: (startedAt, failed) => {
-      const duration = Math.max(0, Date.now() - startedAt);
-      metrics.totalLatencyMs += duration;
-      metrics.lastLatencyMs = duration;
-      if (failed) metrics.errors += 1;
+      telemetry.finishRequest(startedAt, failed);
     },
     clear: () => cache.clear(),
-    stats: () => ({
-      entries: cache.size,
-      hits: metrics.hits,
-      misses: metrics.misses,
-      inflightDedupes: metrics.inflightDedupes,
-      requests: metrics.requests,
-      errors: metrics.errors,
-      averageLatencyMs:
-        metrics.requests === 0
-          ? null
-          : Number((metrics.totalLatencyMs / metrics.requests).toFixed(2)),
-      lastLatencyMs: metrics.lastLatencyMs,
-      lastActivityAt: metrics.lastActivityAt,
-    }),
+    stats: () => telemetry.snapshot(cache.size),
   };
 };
 

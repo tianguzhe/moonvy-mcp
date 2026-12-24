@@ -1,6 +1,6 @@
 import type { GenomeReader } from "../core/genome/reader";
 import { isMoonvyError, MoonvyError } from "../errors";
-import type { DesignData } from "../types/moonvy";
+import type { DesignData, MoonvyIds } from "../types/moonvy";
 import type { Platform } from "../types/style";
 import type { ToolContext } from "./types";
 
@@ -12,6 +12,23 @@ export const loadDesign = async (
 ): Promise<{ design: DesignData; reader: GenomeReader }> => {
   const design = await context.client.getDesignData(url);
   return { design, reader: context.createReader(design.genome, platform) };
+};
+
+/** 从可选图层参数或设计链接中解析资源工具的目标 ID。 */
+export const resolveAssetTarget = (
+  context: Pick<ToolContext, "client">,
+  url: string,
+  nodeId?: string,
+): { ids: MoonvyIds; target: string } => {
+  const ids = context.client.parseUrl(url);
+  const target = nodeId ?? ids.fileId ?? ids.dirId;
+  if (!target) {
+    throw new MoonvyError(
+      "INVALID_URL",
+      "The URL points to a project root; a design file URL is required.",
+    );
+  }
+  return { ids, target };
 };
 
 /** 在链接指向的设计稿中查找图层；链接不是设计稿或图层不存在时返回 null。 */

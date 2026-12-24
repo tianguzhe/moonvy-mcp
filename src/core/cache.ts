@@ -26,11 +26,17 @@ export const createTtlCache = <K, V>({
   now = Date.now,
 }: TtlCacheOptions): TtlCache<K, V> => {
   const entries = new Map<K, Entry<V>>();
+  const isExpired = (entry: Entry<V>): boolean => now() - entry.loadedAt >= ttlMs;
+  const purgeExpired = (): void => {
+    for (const [key, entry] of entries) {
+      if (isExpired(entry)) entries.delete(key);
+    }
+  };
 
   const get = (key: K): V | undefined => {
     const entry = entries.get(key);
     if (!entry) return undefined;
-    if (now() - entry.loadedAt >= ttlMs) {
+    if (isExpired(entry)) {
       entries.delete(key);
       return undefined;
     }
@@ -57,6 +63,7 @@ export const createTtlCache = <K, V>({
     delete: (key) => entries.delete(key),
     clear: () => entries.clear(),
     get size() {
+      purgeExpired();
       return entries.size;
     },
   };

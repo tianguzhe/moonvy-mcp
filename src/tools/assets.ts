@@ -5,8 +5,7 @@ import { downloadAsset } from "../core/assets";
 import { compareScreenshot } from "../core/compare";
 import { getScreenshot } from "../core/screenshot";
 import { exportSlices, listSlices } from "../core/slices";
-import { MoonvyError } from "../errors";
-import { loadAssetDesign, loadDesign } from "./load";
+import { loadAssetDesign, loadDesign, resolveAssetTarget } from "./load";
 import { fail, ok, tool } from "./response";
 import {
   assetTypeSchema,
@@ -42,15 +41,11 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
           .min(64)
           .max(SCREENSHOT_DIMENSION.max)
           .default(SCREENSHOT_DIMENSION.default),
-        platform: platformSchema,
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ url, nodeId, implementationImage, maxDimension, platform }) => {
-      void platform;
-      const ids = context.client.parseUrl(url);
-      const target = nodeId ?? ids.fileId ?? ids.dirId;
-      if (!target) throw new MoonvyError("INVALID_URL", "A design file URL is required.");
+    tool(async ({ url, nodeId, implementationImage, maxDimension }) => {
+      const { target } = resolveAssetTarget(context, url, nodeId);
       const { design, reader } = await loadAssetDesign(context, url, target);
       return compareScreenshot(design, target, implementationImage, maxDimension, {
         reader,
@@ -231,14 +226,7 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
     },
     async ({ url, nodeId, maxDimension }) => {
       try {
-        const ids = context.client.parseUrl(url);
-        const target = nodeId ?? ids.fileId ?? ids.dirId;
-        if (!target) {
-          throw new MoonvyError(
-            "INVALID_URL",
-            "The URL points to a project root; a design file URL is required.",
-          );
-        }
+        const { target } = resolveAssetTarget(context, url, nodeId);
         const { design, reader } = await loadAssetDesign(context, url, target);
         const { data, mimeType, ...info } = await getScreenshot(design, target, maxDimension, {
           reader,
