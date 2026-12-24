@@ -291,6 +291,41 @@ describe("exportSlices", () => {
     expect(result.files[0]?.reason).toMatch(/not a readable image/);
   });
 
+  it("exports slices concurrently within a bound and keeps their order", async () => {
+    const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: "#f00" } })
+      .png()
+      .toBuffer();
+    const children = Array.from({ length: 12 }, (_, i) => ({
+      id: `7:${i}`,
+      name: "same",
+      slices: { base: { id: `h${i}`, ratio: 1 } },
+    }));
+    const many: DesignData = { ...design, node: {}, genome: { pages: [{ id: "p", children }] } };
+    let active = 0;
+    let peak = 0;
+    const result = await exportSlices(
+      many,
+      { outputDir: join(outputDir, "parallel") },
+      {
+        reader: createGenomeReader(many.genome, DEFAULT_UNIT_CONFIG),
+        fetchImpl: (async () => {
+          active += 1;
+          peak = Math.max(peak, active);
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          active -= 1;
+          return new Response(png);
+        }) as unknown as typeof fetch,
+      },
+    );
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(6);
+    expect(result.saved).toBe(12);
+    expect(result.files.map((file) => file.nodeId)).toEqual(children.map(({ id }) => id));
+    expect(result.files.map((file) => file.filename)).toEqual(
+      children.map((_, i) => (i === 0 ? "same.png" : `same_${i}.png`)),
+    );
+  });
+
   it("keeps an existing file intact when its name is taken", async () => {
     const target = join(outputDir, "taken.png");
     await writeFile(target, "original");

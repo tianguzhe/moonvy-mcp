@@ -8,6 +8,7 @@ import { RESERVED_FILENAME_RE } from "../constants";
 import { isMoonvyError, MoonvyError } from "../errors";
 import type { DesignData, GenomeNode, SliceFormat, SliceScale } from "../types/moonvy";
 import type { Platform } from "../types/style";
+import { DOWNLOAD_CONCURRENCY, mapConcurrent } from "../utils/concurrency";
 import { toSafeStem } from "../utils/filename";
 import { ensureDirectory, resolveOutputDir, writeFileExclusive } from "../utils/fs";
 import { toFiniteNumber } from "../utils/number";
@@ -423,7 +424,6 @@ export const exportSlices = async (
     platform === "android" ? planAndroidJobs(formats, scales) : planExportJobs(formats, scales);
   const subdirectories = new Set(jobs.flatMap((job) => job.directory ?? []));
   const suffixes = jobs.map((job) => job.suffix);
-  const files: ExportFileResult[] = [];
   // 根目录只解析一次真实路径，画板目录在其下创建。
   const root = await prepareDirectory(outputDir, false);
   const directories = new Map<string, Set<string>>();
@@ -431,6 +431,8 @@ export const exportSlices = async (
   // 同一次批量导出内复用相同哈希的源文件，避免重复下载相同资源。
   const sourceCache = new Map<string, Promise<SourceImage>>();
 
+  // 文件名必须按顺序预留，之后才能并发下载和写入。
+  const plans: { slice: SliceInfo; folder: string; stem: string }[] = [];
   for (const slice of slices) {
     const folder = groupByFrame
       ? join(root.path, `${toSafeStem(slice.frameName)}_${toSafeStem(slice.frameId)}`)
@@ -452,7 +454,15 @@ export const exportSlices = async (
       suffixes,
       used,
     );
+    plans.push({ slice, folder, stem });
+  }
 
+  const exportSlice = async ({
+    slice,
+    folder,
+    stem,
+  }: (typeof plans)[number]): Promise<ExportFileResult[]> => {
+    const files: ExportFileResult[] = [];
     for (const job of jobs) {
       const scale = job.scale ?? 1;
       const entry: ExportFileResult = {
@@ -499,7 +509,9 @@ export const exportSlices = async (
         files.push({ ...entry, status: "failed", reason: describe(error) });
       }
     }
-  }
+    return files;
+  };
+  const files = (await mapConcurrent(plans, DOWNLOAD_CONCURRENCY, exportSlice)).flat();
 
   const count = (status: ExportStatus): number =>
     files.filter((file) => file.status === status).length;
