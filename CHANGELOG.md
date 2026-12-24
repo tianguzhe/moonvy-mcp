@@ -93,7 +93,7 @@
 - 修复 `moonvy_list_layers` / `moonvy_get_folder_layers` 返回隐藏图层的子图层
 - 修复请求超时未提示 `timed out`，并覆盖读取响应体阶段
 - 工具返回的 JSON 不再缩进，减少上下文占用
-- TypeScript 降至 6.x：tsup 依赖的 compiler API 在 7 中已移除，会导致构建失败；CI 改为监听 `master`
+- 构建工具由 tsup 换成 tsdown，TypeScript 升至 7.1；CI 改为监听 `master`
 
 ## 1.0.0 - 2026-12-23
 

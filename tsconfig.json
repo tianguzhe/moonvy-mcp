@@ -20,5 +20,5 @@
     "forceConsistentCasingInFileNames": true,
     "noEmit": true
   },
-  "include": ["src", "tests", "examples/**/*.ts", "vitest.config.ts", "tsup.config.ts"]
+  "include": ["src", "tests", "examples/**/*.ts", "vitest.config.ts", "tsdown.config.ts"]
 }
