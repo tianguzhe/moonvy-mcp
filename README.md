@@ -49,7 +49,7 @@ tool_timeout_sec = 180
 
 本地构建：`bun install && bun run build && bun run test`。
 
-## 工具（19 个）
+## 工具（20 个）
 
 | 工具                           | 用途                                                                                   |
 | ------------------------------ | -------------------------------------------------------------------------------------- |
@@ -71,6 +71,7 @@ tool_timeout_sec = 180
 | `moonvy_get_tree_by_name`      | 按名字取样式树；重名返回 ambiguous 候选                                                |
 | `moonvy_record_missing_images` | 把未标切图、没有源文件的图片和图标记录到 `<workspace>/.moonvy-mcp/missing-images.json` |
 | `moonvy_diff_design`           | 与上次保存的基准对比，列出新增、删除和改动的图层及新旧值                               |
+| `moonvy_cache_stats`           | 查看设计缓存和目录缓存的条目数、累计命中数、未命中数与并发去重次数                     |
 | `moonvy_clear_cache`           | 清 genome 内存缓存                                                                     |
 
 ## 推荐工作流

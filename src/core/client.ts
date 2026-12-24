@@ -50,6 +50,13 @@ export interface MoonvyClient {
   getDesignData: (url: string) => Promise<DesignData>;
   /** 清空 genome 缓存。 */
   clearCache: () => void;
+  /** 返回缓存命中与并发去重统计，不包含设计内容或凭据。 */
+  getCacheStats: () => CacheStats;
+}
+
+export interface CacheStats {
+  design: { entries: number; hits: number; misses: number; inflightDedupes: number };
+  listing: { entries: number; hits: number; misses: number; inflightDedupes: number };
 }
 
 /** 需要继续列出子节点的类型。 */
@@ -196,6 +203,7 @@ export const createMoonvyClient = ({
     now,
   });
   const designInflight = new Map<string, Promise<DesignData>>();
+  const designMetrics = { hits: 0, misses: 0, inflightDedupes: 0 };
   // 目录变化频率高于设计文件，使用短 TTL，避免连续批量读取重复 BFS 请求。
   const listingCache: TtlCache<string, ProjectNodeListing> = createTtlCache<
     string,
@@ -206,6 +214,7 @@ export const createMoonvyClient = ({
     now,
   });
   const listingInflight = new Map<string, Promise<ProjectNodeListing>>();
+  const listingMetrics = { hits: 0, misses: 0, inflightDedupes: 0 };
 
   const requireToken = (): string => {
     if (!config.token) {
@@ -327,9 +336,16 @@ export const createMoonvyClient = ({
     );
     const cacheKey = `${ids.cleanUrl}|${limit}|${maxApiPages}`;
     const cached = listingCache.get(cacheKey);
-    if (cached) return cached;
+    if (cached) {
+      listingMetrics.hits += 1;
+      return cached;
+    }
+    listingMetrics.misses += 1;
     const pending = listingInflight.get(cacheKey);
-    if (pending) return pending;
+    if (pending) {
+      listingMetrics.inflightDedupes += 1;
+      return pending;
+    }
     const load = fetchProjectNodes(url, { limit, maxApiPages });
     listingInflight.set(cacheKey, load);
     try {
@@ -353,9 +369,16 @@ export const createMoonvyClient = ({
 
     const cacheKey = ids.cleanUrl;
     const cached = designCache.get(cacheKey);
-    if (cached) return cached;
+    if (cached) {
+      designMetrics.hits += 1;
+      return cached;
+    }
+    designMetrics.misses += 1;
     const pending = designInflight.get(cacheKey);
-    if (pending) return pending;
+    if (pending) {
+      designMetrics.inflightDedupes += 1;
+      return pending;
+    }
 
     const load = (async (): Promise<DesignData> => {
       const node = await fetchNodeFull(ids.projectId, nodeId);
@@ -391,5 +414,9 @@ export const createMoonvyClient = ({
       listingCache.clear();
       listingInflight.clear();
     },
+    getCacheStats: () => ({
+      design: { entries: designCache.size, ...designMetrics },
+      listing: { entries: listingCache.size, ...listingMetrics },
+    }),
   };
 };

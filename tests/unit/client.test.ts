@@ -128,6 +128,19 @@ describe("getDesignData", () => {
     expect(requests.filter((r) => r.url === GENOME_URL)).toHaveLength(1);
   });
 
+  it("reports cache hits and in-flight deduplication without exposing data", async () => {
+    const { fetch } = moonvyFetch();
+    const client = createMoonvyClient(deps(fetch));
+    await Promise.all([client.getDesignData(FILE_URL), client.getDesignData(FILE_URL)]);
+    await client.getDesignData(FILE_URL);
+    const stats = client.getCacheStats();
+    expect(stats).toMatchObject({
+      design: { entries: 1, misses: 2, hits: 1, inflightDedupes: 1 },
+      listing: { entries: 0, misses: 0, hits: 0, inflightDedupes: 0 },
+    });
+    expect(JSON.stringify(stats)).not.toMatch(/登录页|genome/);
+  });
+
   it("expires cached genomes after the configured TTL", async () => {
     let now = 0;
     const { fetch, requests } = moonvyFetch();

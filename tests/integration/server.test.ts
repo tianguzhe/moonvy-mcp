@@ -83,11 +83,12 @@ const TOOL_NAMES = [
   "moonvy_get_tree_by_name",
   "moonvy_record_missing_images",
   "moonvy_diff_design",
+  "moonvy_cache_stats",
   "moonvy_clear_cache",
 ];
 
 describe("MCP server", () => {
-  it("announces itself and exposes all nineteen tools with annotations", async () => {
+  it("announces itself and exposes all twenty tools with annotations", async () => {
     const client = await connect();
     expect(client.getServerVersion()).toEqual({ name: SERVER_NAME, version: SERVER_VERSION });
     expect(client.getInstructions()).toContain("moonvy_list_pages");
