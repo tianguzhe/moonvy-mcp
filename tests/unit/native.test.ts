@@ -35,7 +35,6 @@ describe("native platforms", () => {
         fills: ["#fe582d", { type: "linear", from: { x: 1, y: 0.5 }, to: { x: 0, y: 0.5 } }],
         shadows: [{ color: "#ffffff", x: 0, y: 0, blur: 0.5, spread: 0, inset: true }],
         backgroundBlur: 16,
-        layerBlur: 5.5,
       },
     });
   });

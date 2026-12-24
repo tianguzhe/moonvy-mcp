@@ -303,7 +303,6 @@ describe("Sketch designs", () => {
     expect(style.css).toMatchObject({
       boxShadow: "inset 0rpx 0rpx 1rpx 0rpx #ffffff",
       backdropFilter: "blur(32rpx)",
-      filter: "blur(11rpx)",
     });
     expect(style.styleNames).toEqual({ layer: "Theme Gradient" });
     expect(style.transform).toEqual({ rotate: -90 });

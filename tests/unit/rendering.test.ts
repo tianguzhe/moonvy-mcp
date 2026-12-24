@@ -176,9 +176,28 @@ describe("paths that look like rectangles in the data", () => {
     expect(byId.get("Oval rounded")).not.toHaveProperty("outlineUnverified");
   });
 
-  it("does not doubt Sketch rectangles, which are always vectors", () => {
-    const { byId } = read([box("rect", vector)], "sketch");
-    expect(byId.get("rect")).not.toHaveProperty("outlineUnverified");
+  // Real Sketch data: tags with bent corners and a round avatar mask look exactly like rectangles.
+  it("doubts Sketch paths that are painted or clip other layers", () => {
+    const { byId } = read(
+      [
+        box("tag", vector),
+        box("mask", { ...vector, fills: [], blend: { isMask: true } }),
+        box("hit area", { ...vector, fills: [] }),
+        box("rounded", { ...vector, borderRadius: 12 }),
+        box("sliced", { ...vector, slices }),
+        box("line", { ...vector, rect: { x: 0, y: 0, w: 100, h: 2 } }),
+      ],
+      "sketch",
+    );
+    for (const id of ["tag", "mask"]) expect(byId.get(id)?.outlineUnverified).toBe(true);
+    for (const id of ["hit area", "rounded", "sliced", "line"]) {
+      expect(byId.get(id)).not.toHaveProperty("outlineUnverified");
+    }
+  });
+
+  it("does not doubt a Sketch layer covering the whole artboard, such as an overlay", () => {
+    const overlay = box("蒙层", { ...vector, rect: { x: 0, y: 0, w: 5000, h: 5000 } });
+    expect(read([overlay], "sketch").byId.get("蒙层")).not.toHaveProperty("outlineUnverified");
   });
 });
 
@@ -196,11 +215,19 @@ describe("blurs", () => {
     expect(reader.extractNodeStyle(box("a", { effects })).effects[0]?.blur).toBe(20);
   });
 
-  it("keeps Sketch radii", () => {
-    expect(read([box("a", { effects })], "sketch").cssOf("a")).toMatchObject({
-      filter: "blur(20px)",
-      backdropFilter: "blur(8px)",
-    });
+  it("keeps Sketch background blur radii", () => {
+    expect(read([box("a", { effects })], "sketch").cssOf("a").backdropFilter).toBe("blur(8px)");
+  });
+
+  // Real check-in cards carry a visible 8px filterBlur in the data but are sharp in the design.
+  it("reports a Sketch layer blur as unverified instead of blurring the layer", () => {
+    const web = read([box("a", { effects })], "sketch");
+    expect(web.cssOf("a")).not.toHaveProperty("filter");
+    expect(web.byId.get("a")?.unverifiedBlur).toBe("20px");
+    const native = read([box("a", { effects })], "sketch", "android").byId.get("a");
+    expect(native).not.toHaveProperty("style.layerBlur");
+    expect(native?.unverifiedBlur).toBe(20);
+    expect(read([box("a", { effects })]).byId.get("a")).not.toHaveProperty("unverifiedBlur");
   });
 });
 
@@ -351,5 +378,52 @@ describe("rich text", () => {
     expect(web.byId.get("one")).not.toHaveProperty("paragraphSpacing");
     const native = read(children, "figma", "android");
     expect(native.byId.get("two")).toMatchObject({ paragraphSpacing: 12 });
+  });
+});
+
+// Sketch reports the font's default line height including its line gap (Poppins: 1.5x), but lays text
+// out without it (1.4x), so the layer box is the only place that has the real line pitch.
+describe("Sketch line heights", () => {
+  const label = (id: string, h: number, value: string, segments: GenomeNode[], spacing = 0) => ({
+    id,
+    name: id,
+    type: "text",
+    rect: { x: 0, y: 0, w: 300, h },
+    textbox: { text: value, spacing, segments },
+  });
+  const poppins = (lineHeight = 30, fontSize = 20) => ({
+    fontSize,
+    lineHeight: { value: lineHeight },
+  });
+  const heightOf = (node: GenomeNode, from = "sketch") => read([node], from).cssOf("t").lineHeight;
+
+  it("uses the line pitch of the layer box", () => {
+    expect(heightOf(label("t", 28, "Renewal", [poppins()]))).toBe("28px");
+    expect(heightOf(label("t", 280, "long ".repeat(80), [poppins()]))).toBe("28px");
+    expect(heightOf(label("t", 316, "a\nb\nc\nd", [poppins()], 12))).toBe("28px");
+  });
+
+  it("corrects only the segments with the tallest line height", () => {
+    const { byId } = read(
+      [label("t", 316, "a\nb\nc→d", [poppins(), poppins(23), poppins()], 18)],
+      "sketch",
+    );
+    expect(byId.get("t")?.segments?.map((segment) => segment.lineHeight)).toEqual([
+      "28px",
+      "23px",
+      "28px",
+    ]);
+  });
+
+  it("keeps the reported value when the box does not prove another one", () => {
+    // An explicit line height, a box with spare room, and one that is slightly off by rounding.
+    expect(heightOf(label("t", 153, "a b c", [poppins(51, 32)]))).toBe("51px");
+    expect(heightOf(label("t", 50, "a", [poppins()]))).toBe("30px");
+    expect(heightOf(label("t", 300.4, "a b c", [poppins()]))).toBe("30px");
+    // Too many lines to tell 20 lines of 28 from 19 lines of 29.5.
+    expect(heightOf(label("t", 560, "a b c", [poppins()]))).toBe("30px");
+    // Lines of different sizes have no common pitch.
+    expect(heightOf(label("t", 280, "a b c", [poppins(), poppins(24, 16)]))).toBe("30px");
+    expect(heightOf(label("t", 28, "Renewal", [poppins()]), "figma")).toBe("30px");
   });
 });

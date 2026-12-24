@@ -202,6 +202,36 @@ const isSingleLine = (node: GenomeNode, text: string | null, heights: (number | 
   return height > 0 && height < Math.max(...known) * 1.5;
 };
 
+/** 行数更多时无法区分：20 行 28px 与 19 行 29.5px 的总高相同。 */
+const MAX_MEASURED_LINES = 14;
+
+/**
+ * Sketch 来源给出的行高包含字体的行间隙（Poppins 为字号的 1.5 倍），画面却不含（1.4 倍），
+ * 多行文字会越往下偏得越多。真实行距只能由图层高度推出：返回应替换的行高及其真实值。
+ *
+ * Only returns a value the box proves: a taller box may simply have spare room, and an explicit line
+ * height divides the box exactly, so both keep the reported value.
+ */
+const measureLineHeight = (
+  node: GenomeNode,
+  text: string | null,
+): { reported: number; actual: number } | null => {
+  const textbox = asRecord(node.textbox);
+  const segments = records(textbox.segments);
+  const heights = segments.map((item) => normalizeLineHeight(item.lineHeight));
+  if (!text || heights.some(({ value, unit }) => !value || unit !== "px")) return null;
+  const reported = Math.max(...heights.map(({ value }) => value ?? 0));
+  const breaks = text.trim().split("\n").length - 1;
+  const height = getRect(node).height - breaks * (roundTo(textbox.spacing) ?? 0);
+  // 减去少量余量，避免高度的小数误差多算一行。
+  const lines = Math.ceil(height / reported - 0.05);
+  if (lines < 1 || lines > MAX_MEASURED_LINES) return null;
+  // 各行字号不同时没有统一的行距。
+  if (lines > 1 && new Set(segments.map((item) => item.fontSize)).size > 1) return null;
+  const actual = roundTo(height / lines) ?? reported;
+  return actual < reported - 0.5 && actual >= reported * 0.9 ? { reported, actual } : null;
+};
+
 /** 填充从底到顶排列，最后一个可见的填充决定最终颜色。 */
 const topVisibleFill = (fills: readonly unknown[]): unknown =>
   fills.findLast((fill) => isRecord(fill) && fill.visible !== false);
@@ -227,14 +257,23 @@ const extractTypography = (
 
   const rawFills = source.fills ?? source.fill;
   const fills = rawFills ? asArray(rawFills) : [];
-  const lineHeight = normalizeLineHeight(source.lineHeight);
   const fontName = asRecord(source.fontName);
   const text =
     getString(textbox.text) ?? getString(node.characters) ?? getString(node.text) ?? null;
 
   if (text === null && Object.keys(source).length === 0) return null;
 
-  const decorationVerified = asRecord(genome.meta).from !== "sketch";
+  const fromSketch = asRecord(genome.meta).from === "sketch";
+  const measured = fromSketch ? measureLineHeight(node, text) : null;
+  const readLineHeight = (raw: unknown): NormalizedLineHeight => {
+    const lineHeight = normalizeLineHeight(raw);
+    return measured && lineHeight.value === measured.reported
+      ? { ...lineHeight, value: measured.actual }
+      : lineHeight;
+  };
+  const lineHeight = readLineHeight(source.lineHeight);
+
+  const decorationVerified = !fromSketch;
   const decorations = records(textbox.segments).map(
     (item) => getString(item.textDecoration) ?? "none",
   );
@@ -242,7 +281,7 @@ const extractTypography = (
   const mixedDecoration = decorationVerified && new Set(decorations).size > 1;
   const box = getRect(node);
   const metrics = records(textbox.segments).map((item) => {
-    const { value, unit } = normalizeLineHeight(item.lineHeight);
+    const { value, unit } = readLineHeight(item.lineHeight);
     return {
       lineHeight: value,
       lineHeightUnit: unit,
@@ -342,10 +381,14 @@ const extractBorders = (
 /** 月维写作 `filterBackdropBlur`，其余写法用于兼容。 */
 const isBackgroundBlur = (type: string): boolean => /back(ground|drop)[\s_-]?blur$/i.test(type);
 
-const effectKind = (type: string): EffectStyle["kind"] => {
+/**
+ * Sketch 来源的 `filterBlur` 常与画面不符：签到卡片标了 8px 模糊，设计图里却是清晰的。
+ * 数据中没有依据可以区分真假，因此不写进样式，只提示对照截图。
+ */
+const effectKind = (type: string, isFigma: boolean): EffectStyle["kind"] => {
   if (isBackgroundBlur(type)) return "background-blur";
   // 图层模糊，如 `filterBlur`。
-  if (/blur$/i.test(type)) return "layer-blur";
+  if (/blur$/i.test(type)) return isFigma ? "layer-blur" : "unverified-blur";
   return type.toLowerCase().includes("shadow") ? "shadow" : "other";
 };
 
@@ -368,7 +411,7 @@ const extractEffects = (
     const color = colorToCss(effect.color, effect.opacity ?? 1, byteChannels);
     const lengths = Object.values(values).map((value) => cssLength(value, units) ?? "0");
     const type = stringify(effect.type, "shadow");
-    const kind = effectKind(type);
+    const kind = effectKind(type, isFigma);
     const inset = effect.inset === true || type.toLowerCase().includes("inner");
     return [
       {
@@ -380,11 +423,10 @@ const extractEffects = (
         unit: "px",
         cssUnit: units.cssUnit,
         cssScale: units.scale,
-        css:
-          kind === "background-blur" || kind === "layer-blur"
-            ? // Figma's blur radius is twice the standard deviation that CSS blur() takes.
-              `blur(${cssLength(isFigma ? values.blur / 2 : values.blur, units) ?? "0"})`
-            : [...(inset ? ["inset"] : []), ...lengths, color ?? "rgba(0, 0, 0, 0.2)"].join(" "),
+        css: kind.endsWith("-blur")
+          ? // Figma's blur radius is twice the standard deviation that CSS blur() takes.
+            `blur(${cssLength(isFigma ? values.blur / 2 : values.blur, units) ?? "0"})`
+          : [...(inset ? ["inset"] : []), ...lengths, color ?? "rgba(0, 0, 0, 0.2)"].join(" "),
       },
     ];
   });
@@ -471,15 +513,27 @@ const isShapeOnly = (genome: Genome, node: GenomeNode): boolean =>
 
 /**
  * Figma 的 `vector` 是任意路径，圆角为 0 时星形、火焰与矩形的数据完全相同，只能提示对照截图。
- * 有圆角的多为真矩形；细到 2px 以内时轮廓无关紧要。Sketch 的矩形也标为 `vector`，不适用。
+ * 有圆角的多为真矩形；细到 2px 以内时轮廓无关紧要。
+ * Sketch 的矩形也标为 `vector`，弯角标签、圆形蒙版与它的数据相同；只提示会画出来或用于裁剪的图层，
+ * 并排除盖住整个画板的底色和遮罩，否则提示太多。
  * Figma 的椭圆连 `subType` 都没有，与直角矩形只差图层名；名称可能被改过，因此只提示、不推断圆角。
  */
 const ELLIPSE_NAME_RE = /椭圆|\b(oval|ellipse)\b/i;
 
 const isOutlineUnverified = (genome: Genome, node: GenomeNode): boolean => {
   const { width, height } = getRect(node);
+  const { from } = asRecord(genome.meta);
+  const matters = (): boolean =>
+    (isMask(node) ||
+      [...asArray(node.fills), ...asArray(node.strokes)].some(
+        (paint) => isRecord(paint) && paint.visible !== false,
+      )) &&
+    !records(genome.pages).some((page) => {
+      const artboard = getRect(page);
+      return width >= artboard.width && height >= artboard.height;
+    });
   return (
-    asRecord(genome.meta).from === "figma" &&
+    (from === "figma" || (from === "sketch" && matters())) &&
     (node.subType === "vector" || ELLIPSE_NAME_RE.test(String(node.name))) &&
     node.borderRadius === 0 &&
     Object.keys(asRecord(node.slices)).length === 0 &&

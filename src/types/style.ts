@@ -114,7 +114,7 @@ export interface BorderStyle {
 
 export interface EffectStyle {
   type: string;
-  kind: "shadow" | "background-blur" | "layer-blur" | "other";
+  kind: "shadow" | "background-blur" | "layer-blur" | "unverified-blur" | "other";
   inset: boolean;
   color: string | null;
   offsetX: number;

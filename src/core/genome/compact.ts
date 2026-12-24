@@ -65,6 +65,8 @@ export interface CompactNode {
   styleNames?: { fill?: string; text?: string; layer?: string; variable?: string };
   /** 设计数据标注但不可信的文字装饰，需对照截图确认。 */
   unverifiedDecoration?: string;
+  /** 设计数据标注但不可信的图层模糊半径，需对照截图确认。 */
+  unverifiedBlur?: Length;
   /** 仅 web：无法写进 `css` 的文字描边：文字填充或描边本身是渐变。 */
   textStroke?: string;
   /** 仅在子图层明确构成行或列时返回。 */
@@ -249,6 +251,8 @@ export const compactTree = ({ tree, ...summary }: LayerTree): CompactTree => {
     if (decorationVerified === false && textDecoration && textDecoration !== "none") {
       output.unverifiedDecoration = textDecoration;
     }
+    const blur = style.effects.find((effect) => effect.kind === "unverified-blur");
+    if (blur?.blur) output.unverifiedBlur = outputLength(blur.blur, style);
     const [stroke] = style.borders;
     // Any outline styleToCss had to drop must surface here: `stroke.css` is null for gradients.
     if (
