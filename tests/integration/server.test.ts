@@ -65,6 +65,7 @@ const text = (result: ToolResult): string =>
 const payload = <T>(result: ToolResult): T => JSON.parse(text(result)) as T;
 
 const TOOL_NAMES = [
+  "moonvy_audit_project",
   "moonvy_parse_url",
   "moonvy_list_pages",
   "moonvy_get_design",
@@ -74,6 +75,7 @@ const TOOL_NAMES = [
   "moonvy_extract_tokens",
   "moonvy_get_ui_spec",
   "moonvy_get_folder_layers",
+  "moonvy_compare_screenshot",
   "moonvy_list_slices",
   "moonvy_export_slices",
   "moonvy_download_asset",
@@ -197,6 +199,28 @@ describe("MCP server", () => {
     expect(spec.tokens.colors).toContain("#1677ff");
     expect(spec.tree).toHaveLength(1);
     expect(spec.implementationNotes.length).toBeGreaterThan(0);
+    await client.close();
+  });
+
+  it("audits a design and compares an implementation screenshot", async () => {
+    const image = await pngDataUrl(100, 100);
+    const bytes = Buffer.from(image.split(",")[1] ?? "", "base64");
+    const client = await connect((request) =>
+      request.url.startsWith("https://fs.moonvy.com/preview.png")
+        ? new Response(bytes, { headers: { "content-type": "image/png" } })
+        : undefined,
+    );
+    const audit = payload<Record<string, unknown>>(
+      await client.callTool({ name: "moonvy_audit_project", arguments: { url: FILE_URL } }),
+    );
+    expect(audit).toMatchObject({ scanned: 1, designs: [{ summary: { nodes: 4 } }] });
+    const comparisonResult = await client.callTool({
+      name: "moonvy_compare_screenshot",
+      arguments: { url: FILE_URL, implementationImage: image },
+    });
+    const comparison = payload<Record<string, unknown>>(comparisonResult);
+    expect(comparison).toHaveProperty("similarity");
+    expect(comparison).toHaveProperty("renderedScope");
     await client.close();
   });
 

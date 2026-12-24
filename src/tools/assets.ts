@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { SCREENSHOT_DIMENSION } from "../constants";
 import { downloadAsset } from "../core/assets";
+import { compareScreenshot } from "../core/compare";
 import { getScreenshot } from "../core/screenshot";
 import { exportSlices, listSlices } from "../core/slices";
 import { MoonvyError } from "../errors";
@@ -13,6 +14,7 @@ import {
   frameIdSchema,
   outputDirSchema,
   platformSchema,
+  implementationImageSchema,
   sliceFormatSchema,
   sliceScaleSchema,
 } from "./schemas";
@@ -20,6 +22,45 @@ import type { ToolContext, ToolModule } from "./types";
 
 /** 切图与资源工具。 */
 export const registerAssetTools: ToolModule = (server, context: ToolContext) => {
+  server.registerTool(
+    "moonvy_compare_screenshot",
+    {
+      title: "Compare implementation with Moonvy screenshot",
+      description:
+        "Compare a local implementation screenshot with the rendered Moonvy preview. Returns image dimensions, rendered scope, mean absolute pixel error and an overall similarity score. This is a first-pass visual gate, not a semantic or per-element diff.",
+      inputSchema: {
+        url: designUrlSchema,
+        nodeId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Optional layer ID. Omit to compare the whole design preview."),
+        implementationImage: implementationImageSchema,
+        maxDimension: z
+          .number()
+          .int()
+          .min(64)
+          .max(SCREENSHOT_DIMENSION.max)
+          .default(SCREENSHOT_DIMENSION.default),
+        platform: platformSchema,
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    tool(async ({ url, nodeId, implementationImage, maxDimension, platform }) => {
+      void platform;
+      const ids = context.client.parseUrl(url);
+      const target = nodeId ?? ids.fileId ?? ids.dirId;
+      if (!target) throw new MoonvyError("INVALID_URL", "A design file URL is required.");
+      const { design, reader } = await loadAssetDesign(context, url, target);
+      return compareScreenshot(design, target, implementationImage, maxDimension, {
+        reader,
+        fetchImpl: context.fetchImpl,
+        assetCache: context.assetCache,
+        assetInflight: context.assetInflight,
+      });
+    }),
+  );
+
   server.registerTool(
     "moonvy_list_slices",
     {

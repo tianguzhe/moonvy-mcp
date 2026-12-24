@@ -25,6 +25,12 @@ export interface MissingImage {
   height: number;
   /** 原始图片源仍然不可用；该字段只在带 design 上下文的响应中返回。 */
   sourceAvailable?: false;
+  /** 原始切片是否可导出。缺图记录通常为 false。 */
+  sliceAvailable?: false;
+  /** 当前状态是否允许把该图层当作实现资源使用。 */
+  implementationAllowed?: false;
+  /** 当前状态是否允许把快照用于视觉对照。 */
+  visualComparisonAllowed?: boolean;
   /** 是否有月维渲染快照可用于视觉参考，不代表可以当作原始资源使用。 */
   snapshotAvailable?: boolean;
   /** 提供快照的图层 ID，通常是包含该缺图的祖先画板。 */
@@ -141,6 +147,9 @@ export const findMissingImages = (
       return {
         ...image,
         sourceAvailable: false as const,
+        sliceAvailable: false as const,
+        implementationAllowed: false as const,
+        visualComparisonAllowed: true,
         snapshotAvailable: true,
         ...(snapshotSourceNodeId ? { snapshotSourceNodeId } : {}),
         ...(snapshotSourceNodeId
@@ -151,7 +160,14 @@ export const findMissingImages = (
           : {}),
       };
     } catch {
-      return { ...image, sourceAvailable: false as const, snapshotAvailable: false };
+      return {
+        ...image,
+        sourceAvailable: false as const,
+        sliceAvailable: false as const,
+        implementationAllowed: false as const,
+        snapshotAvailable: false,
+        visualComparisonAllowed: false,
+      };
     }
   });
   return { images: annotated, truncated };

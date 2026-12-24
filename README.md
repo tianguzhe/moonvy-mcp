@@ -73,12 +73,13 @@ bun dist/index.js --web --no-open
 
 Web 页面默认只绑定 `127.0.0.1`，只提供本机只读运维信息，不显示设计内容，也不会返回 token 本身。需要远程访问时，应通过受控的 SSH 端口转发，不要直接改成公网监听。
 
-## 工具（20 个）
+## 工具（22 个）
 
 | 工具                           | 用途                                                                                   |
 | ------------------------------ | -------------------------------------------------------------------------------------- |
 | `moonvy_parse_url`             | 校验链接、拆 project/dir/file ID（无需 token）                                         |
 | `moonvy_list_pages`            | BFS 列项目目录与设计文件                                                               |
+| `moonvy_audit_project`         | 对设计文件、目录或项目做一次统一审计，检查画板、越界、同名、文本风险、缺图、切片和单位 |
 | `moonvy_get_design`            | 第一步：标题、画板、版本 + 图层名大纲 + 整图；`overview: false` 只取元数据             |
 | `moonvy_list_layers`           | 扁平图层索引（找 nodeId）                                                              |
 | `moonvy_get_node_style`        | 单节点精确样式 + 可直接用的 CSS（多段文本全量）                                        |
@@ -90,6 +91,7 @@ Web 页面默认只绑定 `127.0.0.1`，只提供本机只读运维信息，不�
 | `moonvy_export_slices`         | 批量导出 png/jpeg/webp/avif/jxl/svg/pdf × 1/2/3x，不覆盖、逐项容错                     |
 | `moonvy_download_asset`        | 下载切图/快照/图片填充/整文件，不覆盖、扩展名白名单                                    |
 | `moonvy_get_screenshot`        | 返回图层快照或整稿预览图，供模型直接查看                                               |
+| `moonvy_compare_screenshot`    | 将本地实现截图与 Moonvy 渲染预览做整体像素相似度初筛                                   |
 | `moonvy_sync_project`          | 同步项目索引到 `<workspace>/.moonvy-mcp/catalog.json`                                  |
 | `moonvy_search_designs`        | 按名字/别名/标签搜索引（离线）                                                         |
 | `moonvy_get_tree_by_name`      | 按名字取样式树；重名返回 ambiguous 候选                                                |
@@ -107,7 +109,7 @@ Web 页面默认只绑定 `127.0.0.1`，只提供本机只读运维信息，不�
    - 再把区块的图层 ID 作为 `nodeId` 传给 `moonvy_get_ui_spec` 精读，逐块实现；需要放大看时用 `moonvy_get_screenshot`。
    - 以返回的精确值为准，别靠看图猜；容器带 `layout` 时按行列、间距和内边距实现，不要照抄绝对坐标；真实颜色常在子节点 `bg`/`text`/`Path` 上。
 4. 切图：`moonvy_list_slices` → `moonvy_export_slices`。倍率相对逻辑尺寸，2x 稿里 28px 的图标在 `scales: [1]` 下为 14px。
-5. 缺图跟进：不自制近似图，也不把渲染快照当作源文件。`moonvy_get_ui_spec` 会在 `missingImages` 列出没有源文件的图片和图标，传入 `workspaceDir` 时自动更新 `<workspaceDir>/.moonvy-mcp/missing-images.json`；代码中只留同尺寸空位，快照只用于视觉对照；也可用 `moonvy_record_missing_images` 显式记录；图标按图层名识别，遗漏的用 `nodeIds` 补充；设计师标为切图并重新上传后再次运行，该设计稿的记录会自动移除（缓存 5 分钟，可先 `moonvy_clear_cache`）。
+5. 缺图跟进：不自制近似图，也不把渲染快照当作源文件。`moonvy_get_ui_spec` 会在 `missingImages` 列出没有源文件的图片和图标，并明确返回 `sourceAvailable`、`sliceAvailable`、`snapshotAvailable`、`implementationAllowed` 与 `visualComparisonAllowed`；传入 `workspaceDir` 时自动更新 `<workspaceDir>/.moonvy-mcp/missing-images.json`；代码中只留同尺寸空位，快照只用于视觉对照；也可用 `moonvy_record_missing_images` 显式记录；图标按图层名识别，遗漏的用 `nodeIds` 补充；设计师标为切图并重新上传后再次运行，该设计稿的记录会自动移除（缓存 5 分钟，可先 `moonvy_clear_cache`）。
 6. 复用组件：给 `moonvy_get_ui_spec` / `moonvy_get_tree` 传 `workspaceDir`，按 `.moonvy-mcp/components.json` 返回 `codeComponents`，见下文。
 7. 设计稿更新：实现完成后调用 `moonvy_diff_design` 保存基准；设计师重新上传后再次调用，只改有变化的部分，完成后传 `saveBaseline: true` 更新基准。
 8. 全量读取：`moonvy_get_folder_layers` 扫描整个文件夹；默认最多返回 2000 个图层，可用 `maxTotalNodes` 调整，并发最多 8。

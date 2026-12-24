@@ -118,3 +118,10 @@ export const maxApiPagesSchema = z
   .describe(
     `Maximum number of API pages to request (default ${LISTING_LIMITS.defaultMaxApiPages}).`,
   );
+
+export const implementationImageSchema = z
+  .string()
+  .min(100)
+  .describe(
+    "Implementation screenshot as an absolute local image path, data URL or base64 string.",
+  );
