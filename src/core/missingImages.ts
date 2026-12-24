@@ -10,6 +10,7 @@ import {
 import { MoonvyError } from "../errors";
 import type { DesignData, GenomeNode } from "../types/moonvy";
 import type { LayerTreeNode, ScopeOptions } from "../types/style";
+import { createQueue } from "../utils/queue";
 import { asRecord, getString, isRecord, records, stringify } from "../utils/record";
 import { redact } from "../utils/redact";
 import { resolveAssetSource } from "./assets";
@@ -104,11 +105,14 @@ interface Artwork {
 /**
  * 收集可见图层中没有源文件的图片和图标；已标切图的图层及其内容可以导出，不计入。
  * 图标取只含图形的最外层分组，避免把一个图标拆成多条路径记录。
+ * `isMapped` 的组件在代码中已有实现，其内部的图标和形状不算缺失；图片是内容，仍然要报。
+ * 起点会展开给模型看，即使已有实现也照常检查。
  */
 export const findMissingImages = (
   reader: Pick<GenomeReader, "buildTree" | "findNode">,
   scope: ScopeOptions = {},
   design?: Pick<DesignData, "genome" | "node">,
+  isMapped: (component: string) => boolean = () => false,
 ): { images: MissingImage[]; unverified: UnverifiedShape[]; truncated: boolean } => {
   const { tree, truncated } = reader.buildTree({
     ...scope,
@@ -148,8 +152,15 @@ export const findMissingImages = (
     (node.children ?? []).filter((child) => child.children && artwork.get(child)?.hasPath).length >
       1 && inferContainerFlow(node) !== null;
 
-  const visit = (node: LayerTreeNode, parents: string[], isRoot: boolean): void => {
+  const visit = (
+    node: LayerTreeNode,
+    parents: string[],
+    isRoot: boolean,
+    insideMapped = false,
+  ): void => {
     if (node.hasSlice || STATUS_BAR_RE.test(node.name)) return;
+    const inMapped =
+      insideMapped || (!isRoot && node.component !== undefined && isMapped(node.component));
     const path = [...parents, node.name];
     const location: UnverifiedShape = {
       nodeId: node.id,
@@ -164,7 +175,7 @@ export const findMissingImages = (
     };
     if (isPicture(node)) {
       add("image");
-    } else {
+    } else if (!inMapped) {
       const { pure, hasPath } = artwork.get(node) ?? { pure: false, hasPath: false };
       const isArtboard = isRoot && node.children !== undefined;
       if (pure && hasPath && !isArtboard && !isIconRow(node)) {
@@ -173,7 +184,7 @@ export const findMissingImages = (
       }
       if (node.style?.outlineUnverified) unverified.push(location);
     }
-    for (const child of node.children ?? []) visit(child, path, false);
+    for (const child of node.children ?? []) visit(child, path, false, inMapped);
   };
   for (const page of tree) visit(page, [], true);
   if (!design) return { images, unverified, truncated };
@@ -306,8 +317,7 @@ const readExisting = async (path: string): Promise<MissingImagesFile["designs"]>
   return designs as MissingImagesFile["designs"];
 };
 
-/** Agent 可能并行记录多张设计稿，读改写需排队，否则会互相覆盖。 */
-let writeQueue: Promise<unknown> = Promise.resolve();
+const enqueue = createQueue();
 
 /**
  * 把一张设计稿的缺图情况写入 `<workspaceDir>/.moonvy-mcp/missing-images.json`。
@@ -320,6 +330,7 @@ export const recordMissingImages = async (
   reader: Pick<GenomeReader, "buildTree" | "findNode">,
   nodeIds: readonly string[] = [],
   folder: string | null = null,
+  isMapped?: (component: string) => boolean,
 ): Promise<{
   path: string;
   count: number;
@@ -334,7 +345,7 @@ export const recordMissingImages = async (
     images: detected,
     unverified: doubtful,
     truncated,
-  } = findMissingImages(reader, {}, design);
+  } = findMissingImages(reader, {}, design, isMapped);
   const reported = nodeIds.map((nodeId) => describeReported(nodeId, reader));
   let images: MissingImage[] = [];
   let unverified: UnverifiedShape[] = [];
@@ -372,17 +383,7 @@ export const recordMissingImages = async (
     await mkdir(dir, { recursive: true });
     await writeFile(path, `${JSON.stringify(redact(file), null, 2)}\n`, "utf8");
   };
-  const runAfter = async (previous: Promise<unknown>): Promise<void> => {
-    try {
-      await previous;
-    } catch {
-      // 前一次失败已由其调用方处理，不影响本次写入。
-    }
-    await update();
-  };
-  const pending = runAfter(writeQueue);
-  writeQueue = pending;
-  await pending;
+  await enqueue(update);
   const error = missingImagesError({
     missing: images.length,
     distinct: countDistinct(images),

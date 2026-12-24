@@ -1,6 +1,7 @@
 import { registerAssetTools } from "./assets";
-import { registerCacheTools } from "./cache";
 import { registerCatalogTools } from "./catalog";
+import { registerCodeMapTools } from "./codeMap";
+import { registerDebugTools } from "./debug";
 import { registerDesignTools } from "./design";
 import { registerFolderTools } from "./folder";
 import { registerProjectTools } from "./project";
@@ -15,5 +16,6 @@ export const toolModules: readonly ToolModule[] = [
   registerAssetTools,
   registerReviewTools,
   registerCatalogTools,
-  registerCacheTools,
+  registerCodeMapTools,
+  registerDebugTools,
 ];

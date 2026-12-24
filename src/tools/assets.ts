@@ -3,11 +3,19 @@ import { z } from "zod";
 import { SCREENSHOT_DIMENSION } from "../constants";
 import { downloadAsset } from "../core/assets";
 import { compareScreenshot } from "../core/compare";
+import { inspectRegion, MAX_MARKS } from "../core/inspect";
 import { findMissingImages } from "../core/missingImages";
-import { getScreenshot } from "../core/screenshot";
+import { getSegmentedScreenshot } from "../core/screenshot";
 import { exportSlices, listSlices } from "../core/slices";
-import { loadAssetDesign, loadDesign, loadDesignIfPresent, resolveAssetTarget } from "./load";
-import { fail, ok, tool } from "./response";
+import { MoonvyError } from "../errors";
+import {
+  assetDependencies,
+  loadAssetDesign,
+  loadDesign,
+  loadDesignIfPresent,
+  resolveAssetTarget,
+} from "./load";
+import { fail, imageBlock, ok, tool } from "./response";
 import {
   assetTypeSchema,
   designUrlSchema,
@@ -27,7 +35,7 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
     {
       title: "Compare implementation with Moonvy screenshot",
       description:
-        "Compare a local implementation screenshot with the rendered Moonvy preview. The screenshot is scaled to the design width without distortion. Returns similarity (share of matching pixels; height present in only one image counts as different), placeholderRatio, sameAspectRatio, and worstRegions: the areas that differ most, in comparedSize pixels. Pages with much empty space score high even when content is missing, so judge by worstRegions and look at both images. Red placeholders drawn for missing artwork are left out: placeholderRatio is the share of the page they cover, and similarity describes only the rest (null when nothing is left). This is a first-pass check, not a semantic or per-element diff.",
+        "Compare a local implementation screenshot with the rendered Moonvy preview. The screenshot is scaled to the design width without distortion. Judge by contentSimilarity (share of matching pixels where either image shows content) and worstRegions: the areas that differ most, in comparedSize pixels, with the design layers they overlap. The returned picture shows those regions, one per row, design on the left and implementation on the right. similarity also counts empty space, so blank pages score high. Long pages add sections: contentSimilarity from top to bottom. Red placeholders drawn for missing artwork are left out: placeholderRatio is the share of the page they cover, and similarity describes only the rest (null when nothing is left). statusBarIgnored means the system status bar at the top was left out: keep its space empty in the implementation instead of drawing it or moving the page up. This is a first-pass check, not a semantic diff.",
       inputSchema: {
         url: designUrlSchema,
         nodeId: z
@@ -41,31 +49,36 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
           .int()
           .min(64)
           .max(SCREENSHOT_DIMENSION.max)
-          .default(SCREENSHOT_DIMENSION.default),
+          .default(SCREENSHOT_DIMENSION.default)
+          .describe(
+            `Maximum compared width in pixels (default ${SCREENSHOT_DIMENSION.default}); long pages keep their full height.`,
+          ),
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    tool(async ({ url, nodeId, implementationImage, maxDimension }) => {
-      const { ids, target } = resolveAssetTarget(context, url, nodeId);
-      // 整稿对比也需要图层数据，才能知道哪些区域是缺图占位。
-      const whole =
-        target === (ids.fileId ?? ids.dirId) ? await loadDesignIfPresent(context, url) : null;
-      const { design, reader } = whole ?? (await loadAssetDesign(context, url, target));
-      const { images, unverified } = findMissingImages(reader);
-      return compareScreenshot(
-        design,
-        target,
-        implementationImage,
-        maxDimension,
-        {
-          reader,
-          fetchImpl: context.fetchImpl,
-          assetCache: context.assetCache,
-          assetInflight: context.assetInflight,
-        },
-        [...images, ...unverified].map((layer) => layer.nodeId),
-      );
-    }),
+    async ({ url, nodeId, implementationImage, maxDimension }) => {
+      try {
+        const { ids, target } = resolveAssetTarget(context, url, nodeId);
+        // 整稿对比也需要图层数据，才能知道哪些区域是缺图占位。
+        const whole =
+          target === (ids.fileId ?? ids.dirId) ? await loadDesignIfPresent(context, url) : null;
+        const { design, reader } = whole ?? (await loadAssetDesign(context, url, target));
+        const { images, unverified } = findMissingImages(reader);
+        const { diffImage, ...comparison } = await compareScreenshot(
+          design,
+          target,
+          implementationImage,
+          maxDimension,
+          assetDependencies(context, reader),
+          [...images, ...unverified].map((layer) => layer.nodeId),
+        );
+        return {
+          content: [...ok(comparison).content, ...(diffImage ? [imageBlock(diffImage)] : [])],
+        };
+      } catch (error) {
+        return fail(error);
+      }
+    },
   );
 
   server.registerTool(
@@ -157,12 +170,7 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
             groupByFrame,
             platform: platform ?? context.defaultPlatform,
           },
-          {
-            reader,
-            fetchImpl: context.fetchImpl,
-            assetCache: context.assetCache,
-            assetInflight: context.assetInflight,
-          },
+          assetDependencies(context, reader),
         );
       },
     ),
@@ -203,12 +211,7 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
         design,
         nodeId,
         { type, sliceFormat, filename, outputDir },
-        {
-          reader,
-          fetchImpl: context.fetchImpl,
-          assetCache: context.assetCache,
-          assetInflight: context.assetInflight,
-        },
+        assetDependencies(context, reader),
       );
     }),
   );
@@ -218,7 +221,7 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
     {
       title: "Get Moonvy screenshot",
       description:
-        "Return a rendered image of a layer, or of the whole design when nodeId is omitted, to check the overall look before and after implementing. The result includes renderedScope: node, ancestor-crop, ancestor-full or file-preview, plus sourceNodeId and exact. If the layer has no snapshot of its own, it is cropped out of the nearest ancestor's (renderedScope=ancestor-crop), so overlapping layers are visible too. exact=false means the image shows more or less than the layer: it is partly outside the artboard, or could not be located and the whole ancestor is returned. This image is for visual comparison, never a replacement source asset.",
+        "Return a rendered image of a layer, or of the whole design when nodeId is omitted, to check the overall look before and after implementing. The result includes renderedScope: node, ancestor-crop, ancestor-full or file-preview, plus sourceNodeId and exact. If the layer has no snapshot of its own, it is cropped out of the nearest ancestor's (renderedScope=ancestor-crop), so overlapping layers are visible too. exact=false means the image shows more or less than the layer: it is partly outside the artboard, or could not be located and the whole ancestor is returned. A page too long to read at this size is split into several images from top to bottom: images gives the y of each one, and nextSegment is set when more remain. This image is for visual comparison, never a replacement source asset.",
       inputSchema: {
         url: designUrlSchema,
         nodeId: z
@@ -232,22 +235,104 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
           .min(64)
           .max(SCREENSHOT_DIMENSION.max)
           .default(SCREENSHOT_DIMENSION.default)
+          .describe(
+            `Longest edge in pixels (default ${SCREENSHOT_DIMENSION.default}); long pages are split into segments of this height.`,
+          ),
+        fromSegment: z
+          .number()
+          .int()
+          .min(1)
+          .default(1)
+          .describe("First segment to return for a long page (default 1)."),
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    async ({ url, nodeId, maxDimension, fromSegment }) => {
+      try {
+        const { target } = resolveAssetTarget(context, url, nodeId);
+        const { design, reader } = await loadAssetDesign(context, url, target);
+        const { images, segments, ...info } = await getSegmentedScreenshot(
+          design,
+          target,
+          maxDimension,
+          assetDependencies(context, reader),
+          fromSegment,
+        );
+        const next = fromSegment + images.length;
+        return {
+          content: [
+            ...ok({
+              ...info,
+              ...(segments > 1
+                ? {
+                    segments,
+                    images: images.map(({ y, height }) => ({ y, height })),
+                    ...(next <= segments ? { nextSegment: next } : {}),
+                  }
+                : {}),
+            }).content,
+            ...images.map(({ data }) => imageBlock(data)),
+          ],
+        };
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "moonvy_inspect_region",
+    {
+      title: "Inspect a region of a Moonvy design",
+      description: `Find out which layer is which in the picture. Returns one area twice, clean and with numbered boxes, plus the matching layers with ID, name, text and bounds in source px from the artboard's top left. Pass either region, to number the innermost layers in it, or nodeIds, to show those layers together. At most ${MAX_MARKS} layers are numbered: follow hint when it is present. notMarked lists rotated layers whose area is unknown. Then read exact styles with moonvy_get_ui_spec. For visual reference only, never a source asset.`,
+      inputSchema: {
+        url: designUrlSchema,
+        region: z
+          .object({
+            x: z.number(),
+            y: z.number(),
+            width: z.number().positive(),
+            height: z.number().positive(),
+          })
+          .optional()
+          .describe(
+            "Area in source px from the artboard's top left, the same coordinates as the outline of moonvy_get_design.",
+          ),
+        frameId: frameIdSchema.describe(
+          "Artboard that region refers to; required when the design has several.",
+        ),
+        nodeIds: z
+          .array(z.string().min(1))
+          .min(1)
+          .max(MAX_MARKS)
+          .optional()
+          .describe("Layers of one artboard to show and number, in this order."),
+        maxDimension: z
+          .number()
+          .int()
+          .min(64)
+          .max(SCREENSHOT_DIMENSION.max)
+          .default(SCREENSHOT_DIMENSION.default)
           .describe(`Longest edge in pixels (default ${SCREENSHOT_DIMENSION.default}).`),
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    async ({ url, nodeId, maxDimension }) => {
+    async ({ url, region, frameId, nodeIds, maxDimension }) => {
       try {
-        const { target } = resolveAssetTarget(context, url, nodeId);
-        const { design, reader } = await loadAssetDesign(context, url, target);
-        const { data, mimeType, ...info } = await getScreenshot(design, target, maxDimension, {
-          reader,
-          fetchImpl: context.fetchImpl,
-          assetCache: context.assetCache,
-          assetInflight: context.assetInflight,
-        });
-        const image = { type: "image" as const, data: data.toString("base64"), mimeType };
-        return { content: [...ok(info).content, image] };
+        const target = nodeIds ? { nodeIds } : region && { region, frameId };
+        if (!target || (nodeIds && region)) {
+          throw new MoonvyError("VALIDATION", "Pass either region or nodeIds, not both.");
+        }
+        const { design, reader } = await loadDesign(context, url);
+        const { clean, marked, ...info } = await inspectRegion(
+          design,
+          target,
+          maxDimension,
+          assetDependencies(context, reader),
+        );
+        return {
+          content: [...ok(info).content, ...[clean, marked].map(imageBlock)],
+        };
       } catch (error) {
         return fail(error);
       }

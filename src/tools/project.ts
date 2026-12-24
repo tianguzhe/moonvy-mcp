@@ -5,9 +5,10 @@ import { toErrorMessage } from "../errors";
 import { DOWNLOAD_CONCURRENCY, mapConcurrent } from "../utils/concurrency";
 import { trimLists } from "./budget";
 import { loadDesign } from "./load";
-import { tool } from "./response";
+import { taskControl, tool } from "./response";
 import {
   designUrlSchema,
+  LARGE_RESULT_META,
   listingLimitSchema,
   maxApiPagesSchema,
   maxCharsSchema,
@@ -18,7 +19,7 @@ import type { ToolModule } from "./types";
 /** 为每个设计稿的 `omittedItems` 预留的长度。 */
 const OMITTED_CHARS = 200;
 
-/** `moonvy_parse_url`、`moonvy_list_pages`：项目导航。 */
+/** `moonvy_audit_project`、`moonvy_list_pages`：项目导航。 */
 export const registerProjectTools: ToolModule = (server, context) => {
   const { client } = context;
   server.registerTool(
@@ -36,8 +37,9 @@ export const registerProjectTools: ToolModule = (server, context) => {
         maxChars: maxCharsSchema,
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
+      _meta: LARGE_RESULT_META,
     },
-    tool(async ({ url, limit, maxApiPages, maxFiles, platform, maxChars }) => {
+    tool(async ({ url, limit, maxApiPages, maxFiles, platform, maxChars }, extra) => {
       const ids = client.parseUrl(url);
       const directFile = ids.fileId ? [{ id: ids.fileId, name: "", type: "design", url }] : [];
       const listed = ids.fileId ? null : await client.listProjectNodes(url, { limit, maxApiPages });
@@ -58,6 +60,7 @@ export const registerProjectTools: ToolModule = (server, context) => {
             return { id: file.id, reason: toErrorMessage(error) };
           }
         },
+        taskControl(extra),
       );
       const audits = results.filter((result) => "summary" in result);
       const skipped = results.filter((result) => "reason" in result);
@@ -93,18 +96,6 @@ export const registerProjectTools: ToolModule = (server, context) => {
         designs,
       };
     }),
-  );
-
-  server.registerTool(
-    "moonvy_parse_url",
-    {
-      title: "Parse Moonvy URL",
-      description:
-        "Validate a Moonvy URL and return its project, directory and file IDs. Does not require authentication.",
-      inputSchema: { url: designUrlSchema },
-      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-    },
-    tool(async ({ url }) => client.parseUrl(url)),
   );
 
   server.registerTool(

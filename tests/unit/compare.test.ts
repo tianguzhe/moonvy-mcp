@@ -93,6 +93,146 @@ describe("compareScreenshot", () => {
     });
   });
 
+  it("does not let empty space hide a blank page", async () => {
+    const blank = toDataUrl(await canvas(WIDTH, HEIGHT).png().toBuffer());
+    const result = await compare(blank);
+    expect(result.similarity).toBeGreaterThan(0.9);
+    expect(result.contentSimilarity).toBe(0);
+    expect((await compare(toDataUrl(page))).contentSimilarity).toBe(1);
+    // 两边都没有内容时无从判断，不能算作满分。
+    expect((await compare(blank, blank)).contentSimilarity).toBeNull();
+  });
+
+  it("compares long pages at full width and scores every section", async () => {
+    const bar = (top: number) => ({
+      input: { create: { width: 600, height: 60, channels: 3 as const, background: "#333333" } },
+      left: 75,
+      top,
+    });
+    const paintBars = (tops: number[]) =>
+      canvas(750, 6000).composite(tops.map(bar)).png().toBuffer();
+    const design = await paintBars([100, 3100, 5500]);
+    const result = await compare(toDataUrl(await paintBars([100, 5500])), toDataUrl(design));
+    expect(result.comparedSize).toEqual({ width: 750, height: 6000 });
+    expect(result.sections).toHaveLength(8);
+    expect(result.sections?.map((section) => section.contentSimilarity)).toEqual([
+      1,
+      null,
+      null,
+      null,
+      0,
+      null,
+      null,
+      1,
+    ]);
+  });
+
+  it("names the differing layers and shows both sides", async () => {
+    const genome = {
+      pages: [
+        {
+          id: "page",
+          name: "page",
+          type: "artboard",
+          rect: { x: 0, y: 0, w: WIDTH, h: HEIGHT },
+          children: [
+            { id: "bg", name: "背景", type: "layer", rect: { x: 0, y: 0, w: WIDTH, h: HEIGHT } },
+            {
+              id: "submit",
+              name: "提交按钮",
+              type: "layer",
+              rect: { x: 20, y: 300, w: 160, h: 40 },
+            },
+          ],
+        },
+      ],
+    };
+    const blank = toDataUrl(await canvas(WIDTH, HEIGHT).png().toBuffer());
+    const result = await compareScreenshot(
+      { genome, node: { id: "f", name: "D", preview: { large: toDataUrl(page) } } },
+      "f",
+      blank,
+      1_024,
+      { reader: createGenomeReader(genome, DEFAULT_UNIT_CONFIG) },
+    );
+    expect(result.worstRegions[0]?.layers?.[0]).toEqual({ id: "submit", name: "提交按钮" });
+    expect(result.worstRegions[0]?.row).toBe(1);
+    const diff = sharp(result.diffImage ?? undefined);
+    const { width = 0, height = 0 } = await diff.metadata();
+    const redAt = async (left: number) => {
+      const half = await diff.clone().extract({ left, top: 0, width: 360, height: 360 }).toBuffer();
+      return (await sharp(half).stats()).channels[0]?.min ?? 255;
+    };
+    expect(width).toBe(728);
+    expect(height).toBeGreaterThanOrEqual(360);
+    // 左侧是有按钮的设计稿，右侧是空白的实现。
+    expect(await redAt(0)).toBeLessThan(60);
+    expect(await redAt(368)).toBeGreaterThan(70);
+  });
+
+  describe("system status bar", () => {
+    const compareBar = async (name: string, [y = 0, h = 0]: number[], nodeId = "f") => {
+      const input = await sharp({
+        create: { width: WIDTH, height: h, channels: 3, background: "#333333" },
+      })
+        .png()
+        .toBuffer();
+      const design = await sharp(page)
+        .composite([{ input, left: 0, top: y }])
+        .png()
+        .toBuffer();
+      const bar = { id: "bar", name, type: "layer", rect: { x: 0, y, w: WIDTH, h } };
+      // 状态栏常放在标了切图的导航栏里。
+      const nav = {
+        id: "nav",
+        name: "导航栏",
+        type: "layer",
+        rect: { x: 0, y: 0, w: WIDTH, h: HEIGHT },
+        slices: [{ format: "png", url: "https://fs.moonvy.com/nav.png" }],
+        children: [bar],
+      };
+      const genome = {
+        pages: [
+          {
+            id: "page",
+            name: "page",
+            type: "artboard",
+            rect: { x: 0, y: 0, w: WIDTH, h: HEIGHT },
+            children: [nav],
+          },
+        ],
+      };
+      return compareScreenshot(
+        { genome, node: { id: "f", name: "D", preview: { large: toDataUrl(design) } } },
+        nodeId,
+        toDataUrl(page),
+        1_024,
+        { reader: createGenomeReader(genome, DEFAULT_UNIT_CONFIG) },
+      );
+    };
+
+    it("leaves out the bar drawn by the operating system", async () => {
+      expect(await compareBar("iPhone X/Status Bar (Black)", [0, 24])).toMatchObject({
+        similarity: 1,
+        contentSimilarity: 1,
+        statusBarIgnored: true,
+        worstRegions: [],
+      });
+    });
+
+    it("still compares app content with a similar name", async () => {
+      for (const box of [
+        [150, 24],
+        [0, 100],
+      ]) {
+        const result = await compareBar("订单状态栏", box);
+        expect(result).not.toHaveProperty("statusBarIgnored");
+        expect(result.contentSimilarity).toBeLessThan(0.9);
+        expect(result.worstRegions.length).toBeGreaterThan(0);
+      }
+    });
+  });
+
   describe("missing-artwork placeholders", () => {
     const layer = (id: string, x: number, y: number, w: number, h: number, extra = {}) => ({
       id,

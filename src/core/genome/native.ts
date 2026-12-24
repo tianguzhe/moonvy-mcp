@@ -21,6 +21,8 @@ export interface NativeText {
   letterSpacing?: number;
   align?: string;
   decoration?: string;
+  /** 平台控件不会自动转换时，需先转换 `text`。 */
+  textTransform?: TypographyStyle["textTransform"];
   fill?: NativeFill;
   singleLine?: true;
 }
@@ -132,6 +134,7 @@ const toNativeText = (text: TypographyStyle, scale: number, box: FillBox): Nativ
   if (text.color && !text.color.startsWith("image:")) {
     output.fill = toFill(text.color, text.gradient, box);
   }
+  if (text.textTransform) output.textTransform = text.textTransform;
   if (text.singleLine) output.singleLine = true;
   return output;
 };

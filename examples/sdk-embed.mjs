@@ -4,7 +4,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createMcpServer, loadConfig } from "moonvy-mcp-final";
 
-const server = createMcpServer({ config: loadConfig(process.env) });
+// moonvy_parse_url 无需令牌，但只在 MOONVY_DEBUG=1 时提供。
+const server = createMcpServer({ config: loadConfig({ ...process.env, MOONVY_DEBUG: "1" }) });
 const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 await server.connect(serverTransport);
 

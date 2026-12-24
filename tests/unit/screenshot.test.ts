@@ -2,7 +2,7 @@ import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 
 import { createGenomeReader } from "../../src/core/genome/reader";
-import { getScreenshot } from "../../src/core/screenshot";
+import { getScreenshot, getSegmentedScreenshot } from "../../src/core/screenshot";
 import { DEFAULT_UNIT_CONFIG } from "../../src/types/style";
 
 const layer = (id: string, [x, y, w, h]: number[], extra: object = {}) => ({
@@ -94,5 +94,74 @@ describe("getScreenshot", () => {
       renderedScope: "node",
     });
     expect(shot).not.toHaveProperty("cropped");
+  });
+});
+
+describe("getSegmentedScreenshot", () => {
+  /** 从上到下每 1000px 一种颜色的整稿预览。 */
+  const capture = async (width: number, height: number, firstSegment?: number) => {
+    const bands = await Promise.all(
+      Array.from({ length: Math.ceil(height / 1000) }, async (_, index) => ({
+        input: await sharp({
+          create: {
+            width,
+            height: Math.min(1000, height - index * 1000),
+            channels: 3,
+            background: { r: index * 40, g: 0, b: 200 },
+          },
+        })
+          .png()
+          .toBuffer(),
+        left: 0,
+        top: index * 1000,
+      })),
+    );
+    const png = await sharp({ create: { width, height, channels: 3, background: "#ffffff" } })
+      .composite(bands)
+      .png()
+      .toBuffer();
+    const preview = { large: `data:image/png;base64,${png.toString("base64")}` };
+    const reader = createGenomeReader({}, DEFAULT_UNIT_CONFIG);
+    const design = { genome: {}, node: { id: "f", preview } };
+    return getSegmentedScreenshot(design, "f", 1024, { reader }, firstSegment);
+  };
+
+  it("keeps ordinary pages as one picture", async () => {
+    const shot = await capture(750, 1624);
+    expect(shot).toMatchObject({ width: 473, height: 1024, segments: 1 });
+    expect(shot.images).toHaveLength(1);
+  });
+
+  it("splits long pages into readable pieces in order", async () => {
+    const shot = await capture(750, 6000);
+    expect(shot).toMatchObject({ width: 512, height: 4096, segments: 4 });
+    expect(shot.images.map(({ y }) => y)).toEqual([0, 1024, 2048, 3072]);
+    // 第三段从原图 3000px 处开始，应为第四种颜色。
+    const patch = await sharp(shot.images[2]?.data)
+      .extract({ left: 100, top: 100, width: 50, height: 50 })
+      .toBuffer();
+    const { channels } = await sharp(patch).stats();
+    expect(channels[0]?.mean).toBeCloseTo(120, -1);
+  });
+
+  it("merges a short tail into the last picture", async () => {
+    const shot = await capture(750, 3074);
+    expect(shot).toMatchObject({ height: 2099, segments: 2 });
+    expect(shot.images.map(({ y, height }) => [y, height])).toEqual([
+      [0, 1024],
+      [1024, 1075],
+    ]);
+  });
+
+  it("caps the number of pictures and continues from a given one", async () => {
+    const first = await capture(300, 6000);
+    expect(first.segments).toBe(6);
+    const long = await capture(200, 9000);
+    expect(long.width).toBe(200);
+    expect(long.segments).toBe(9);
+    expect(long.images).toHaveLength(6);
+    const rest = await capture(200, 9000, 7);
+    expect(rest.images.map(({ y }) => y)).toEqual([6144, 7168, 8192]);
+    await expect(capture(200, 9000, 10)).rejects.toThrow(/only has 9/);
   });
 });

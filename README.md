@@ -60,35 +60,47 @@ tool_timeout_sec = 180
 
 本地开发（需要 Bun）：`bun install && bun run build && bun run test`。
 
-缓存统计只覆盖同一个 MCP 进程启动以来的内存缓存。直接调用 `moonvy_cache_stats` 查看命中、未命中、并发去重、错误和延迟。重启服务会清空统计。
+缓存统计只覆盖同一个 MCP 进程启动以来的内存缓存。设置 `MOONVY_DEBUG=1` 后可调用 `moonvy_cache_stats` 查看命中、未命中、并发去重、错误和延迟。重启服务会清空统计。
 
-## 工具（23 个）
+## 工具（23 个，另有 3 个排查用）
 
-| 工具                           | 用途                                                                                   |
-| ------------------------------ | -------------------------------------------------------------------------------------- |
-| `moonvy_parse_url`             | 校验链接、拆 project/dir/file ID（无需 token）                                         |
-| `moonvy_list_pages`            | BFS 列项目目录与设计文件                                                               |
-| `moonvy_audit_project`         | 对设计文件、目录或项目做一次统一审计，检查画板、越界、同名、文本风险、缺图、切片和单位 |
-| `moonvy_get_design`            | 第一步：标题、画板、版本 + 图层名大纲 + 整图；`overview: false` 只取元数据             |
-| `moonvy_list_layers`           | 扁平图层索引（找 nodeId）                                                              |
-| `moonvy_get_node_style`        | 单节点精确样式 + 可直接用的 CSS（多段文本全量）                                        |
-| `moonvy_get_tree`              | 嵌套图层树，默认精简；`nodeId` 取子树，`detail: "full"` 取完整样式                     |
-| `moonvy_extract_tokens`        | 样式名/颜色/渐变/字体/字号/行高/圆角/间距/阴影 + 频次，可按范围                        |
-| `moonvy_get_ui_spec`           | 第二步：传 `nodeId` 精读一个区块，返回 tokens + 样式树 + 实现说明                      |
-| `moonvy_get_folder_layers`     | 一次读取整个项目或文件夹下的所有设计图层，受并发和总量限制                             |
-| `moonvy_list_slices`           | 列已标记切图及 variant                                                                 |
-| `moonvy_export_slices`         | 批量导出 png/jpeg/webp/avif/jxl/svg/pdf × 1/2/3x，不覆盖、相同内容不重复写入、逐项容错 |
-| `moonvy_download_asset`        | 下载切图/快照/图片填充/整文件，不覆盖、扩展名白名单                                    |
-| `moonvy_get_screenshot`        | 返回图层快照或整稿预览图，供模型直接查看                                               |
-| `moonvy_compare_screenshot`    | 将本地实现截图与 Moonvy 渲染预览做像素对比，列出差异最大的区域；缺图占位不计入差异     |
-| `moonvy_review_designs`        | 检查设计稿或整个目录，生成给 UI 走查的网页报告，并返回要改和待确认的问题               |
-| `moonvy_sync_project`          | 同步项目索引到 `<workspace>/.moonvy-mcp/catalog.json`                                  |
-| `moonvy_search_designs`        | 按名字/别名/标签搜索引（离线）                                                         |
-| `moonvy_get_tree_by_name`      | 按名字取样式树；重名返回候选，附文件夹、更新时间和尺寸                                 |
-| `moonvy_record_missing_images` | 把未标切图、没有源文件的图片和图标记录到 `<workspace>/.moonvy-mcp/missing-images.json` |
-| `moonvy_diff_design`           | 与上次保存的基准对比，列出新增、删除和改动的图层及新旧值                               |
-| `moonvy_cache_stats`           | 查看设计缓存和目录缓存的条目数、累计命中数、未命中数与并发去重次数                     |
-| `moonvy_clear_cache`           | 清 genome 内存缓存                                                                     |
+| 工具                           | 用途                                                                                                               |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `moonvy_list_pages`            | BFS 列项目目录与设计文件                                                                                           |
+| `moonvy_audit_project`         | 对设计文件、目录或项目做一次统一审计，检查画板、越界、同名、文本风险、缺图、切片和单位                             |
+| `moonvy_get_design`            | 第一步：标题、画板、版本 + 图层名大纲 + 整图；`overview: false` 只取元数据                                         |
+| `moonvy_list_layers`           | 扁平图层索引；`query` 按名称、文字或类型查找图层                                                                   |
+| `moonvy_get_node_style`        | 单节点精确样式 + 可直接用的 CSS（多段文本全量）                                                                    |
+| `moonvy_get_tree`              | 嵌套图层树，默认精简；`nodeId` 取子树，`detail: "full"` 取完整样式                                                 |
+| `moonvy_extract_tokens`        | 样式名/设计变量（含深浅色等各模式取值）/颜色/渐变/字体/字号/行高/圆角/间距/阴影 + 频次，可按范围                   |
+| `moonvy_get_ui_spec`           | 第二步：传 `nodeId` 精读一个区块，返回 tokens + 样式树 + 实现说明                                                  |
+| `moonvy_compare_designs`       | 比较两个设计稿或两个图层（如普通态与选中态），列出新增、删除、改动和只移动了位置的图层                             |
+| `moonvy_get_folder_layers`     | 一次读取整个项目或文件夹下的所有设计图层，受并发和总量限制                                                         |
+| `moonvy_list_slices`           | 列已标记切图及 variant                                                                                             |
+| `moonvy_export_slices`         | 批量导出 png/jpeg/webp/avif/jxl/svg/pdf × 1/2/3x，不覆盖、相同内容不重复写入、逐项容错                             |
+| `moonvy_download_asset`        | 下载切图/快照/图片填充/整文件，不覆盖、扩展名白名单                                                                |
+| `moonvy_get_screenshot`        | 返回图层快照或整稿预览图；长页面自动分段，保证文字看得清                                                           |
+| `moonvy_inspect_region`        | 按坐标或多个图层裁出一块区域，返回原图、带编号的标注图和对应的图层清单                                             |
+| `moonvy_compare_screenshot`    | 将本地实现截图与渲染预览做像素对比，返回内容相似度、差异区域对应的图层和左右对照图；缺图占位和系统状态栏不计入差异 |
+| `moonvy_review_designs`        | 检查设计稿或整个目录，生成给 UI 走查的网页报告，并返回要改和待确认的问题                                           |
+| `moonvy_sync_project`          | 同步项目索引到 `<workspace>/.moonvy-mcp/catalog.json`                                                              |
+| `moonvy_search_designs`        | 按名字/别名/标签搜索引（离线）                                                                                     |
+| `moonvy_get_tree_by_name`      | 按名字取样式树；重名返回候选，附文件夹、更新时间和尺寸                                                             |
+| `moonvy_record_missing_images` | 把未标切图、没有源文件的图片和图标记录到 `<workspace>/.moonvy-mcp/missing-images.json`                             |
+| `moonvy_diff_design`           | 与上次保存的基准对比，列出新增、删除和改动的图层及新旧值                                                           |
+| `moonvy_map_code`              | 列出未对应到代码的组件和样式名并给出项目中的候选，确认后写入映射文件                                               |
+
+设置 `MOONVY_DEBUG=1` 后另外提供 `moonvy_parse_url`（拆解链接）、`moonvy_cache_stats`（缓存统计）和 `moonvy_clear_cache`（清空缓存），平时不提供，以免占用模型上下文。
+
+## 内置提示词（3 个）
+
+支持 MCP Prompts 的客户端可以直接选用，例如在 Claude Code 中输入 `/mcp__moonvy__implement_design`：
+
+| 提示词             | 参数                             | 用途                                 |
+| ------------------ | -------------------------------- | ------------------------------------ |
+| `implement_design` | `url`、`workspaceDir`、`nodeId`? | 分区块还原设计稿，并与设计图对比核对 |
+| `review_design`    | `url`、`outputDir`               | 走查设计稿或目录，生成给 UI 的报告   |
+| `update_design`    | `url`、`workspaceDir`            | 设计师改稿后，只修改有变化的部分     |
 
 ## 铁律：设计没有的，绝不编造
 
@@ -114,11 +126,13 @@ tool_timeout_sec = 180
 2. 开发时：`moonvy_search_designs` / `moonvy_get_tree_by_name` 按名字、ID、URL、别名或标签取稿，不用贴 UUID 链接。
 3. 还原，先整体后局部：
    - 先用 `moonvy_get_design` 看图层名大纲和整图，选出要实现的区块；目录链接先用 `moonvy_list_pages` 按名字选稿。
-   - 再把区块的图层 ID 作为 `nodeId` 传给 `moonvy_get_ui_spec` 精读，逐块实现；需要放大看时用 `moonvy_get_screenshot`。
-   - 以返回的精确值为准，别靠看图猜；容器带 `layout` 时按行列、间距和内边距实现，不要照抄绝对坐标；真实颜色常在子节点 `bg`/`text`/`Path` 上。
+   - 再把区块的图层 ID 作为 `nodeId` 传给 `moonvy_get_ui_spec` 精读，逐块实现；需要放大看时用 `moonvy_get_screenshot`，分不清画面上是哪个图层时用 `moonvy_inspect_region`。
+   - 同一页面有多个状态时，先实现一个，再用 `moonvy_compare_designs` 找出其他状态的差异。
+   - 以返回的精确值为准，别靠看图猜；容器带 `layout` 时按行列、间距和内边距实现，不要照抄绝对坐标（`source: "design"` 表示来自设计师设置的自动布局，否则由坐标推断）；真实颜色常在子节点 `bg`/`text`/`Path` 上。
 4. 切图：`moonvy_list_slices` → `moonvy_export_slices`。倍率相对逻辑尺寸，2x 稿里 28px 的图标在 `scales: [1]` 下为 14px。可分批导出不同倍率，同一图标会沿用原文件名。
 5. 缺图跟进：不自制近似图，也不把渲染快照当作源文件。`moonvy_get_ui_spec` 会在 `missingImages` 列出没有源文件的图片和图标，并明确返回 `sourceAvailable`、`sliceAvailable`、`snapshotAvailable`、`implementationAllowed` 与 `visualComparisonAllowed`；传入 `workspaceDir` 时自动更新 `<workspaceDir>/.moonvy-mcp/missing-images.json`；代码中用大红色块占位，快照只用于视觉对照；也可用 `moonvy_record_missing_images` 显式记录；图标按图层名识别，遗漏的用 `nodeIds` 补充；设计师标为切图并重新上传后再次运行，该设计稿的记录会自动移除。
-6. 复用组件：给 `moonvy_get_ui_spec` / `moonvy_get_tree` 传 `workspaceDir`，按 `.moonvy-mcp/components.json` 返回 `codeComponents`，见下文。
+6. 复用组件：给 `moonvy_get_ui_spec` / `moonvy_get_tree` 传 `workspaceDir`，按 `.moonvy-mcp/components.json` 返回 `codeComponents` 和 `codeTokens`，见下文。
+   完成后用 `moonvy_compare_screenshot` 对比，按 `contentSimilarity` 和 `worstRegions` 修正；`similarity` 计入留白，空白页面也会很高。
 7. 设计稿更新：实现完成后调用 `moonvy_diff_design` 保存基准；设计师重新上传后再次调用，只改有变化的部分，完成后传 `saveBaseline: true` 更新基准。
 8. 全量读取：`moonvy_get_folder_layers` 扫描整个文件夹；默认最多返回 2000 个图层，可用 `maxTotalNodes` 调整，并发最多 8。
    返回中的 `loadedFiles`、`skippedFiles`、`truncatedFiles` 和 `budgetExhaustedBy` 可用于判断是否需要提高 `maxChars` 或 `maxTotalNodes`。
@@ -145,9 +159,11 @@ UI 双击即可打开，不用安装，也不需要 token。所有设计稿铺�
 
 - 图层类工具默认最多返回 45000 字符（`maxChars`），避免客户端把结果转存为文件。超出时先舍弃深层图层并标注 `truncatedBy: "maxChars"`，用 `nodeId` 继续读取即可。缺图、token 等列表过长时也会缩短，省略的条数见 `omittedItems`；`moonvy_audit_project` 同样受此限制。`implementationNotes` 不会被裁剪，`maxChars` 设得很小时请同时传 `includeNotes: false`。
 - `format: "tree"` 每个图层一行，省略自动生成的图层名，完全相同的子树只展开一次（`sameAs`），图层 ID 缩短为前 8 位左右（各工具都能识别），适合模型阅读；默认仍为 `json`，便于程序解析。
-- `implementationNotes` 内容固定，同一会话读过一次后可传 `includeNotes: false`。
+- `implementationNotes` 只包含与当前区块有关的说明；读过相似区块后可传 `includeNotes: false`。
 
-## 组件映射
+## 组件与主题变量映射
+
+可以手动编写，也可以让 AI 调用 `moonvy_map_code`：先列出未映射的组件和样式名，以及项目中名称或颜色值相近的候选，核对后再写入。候选只是推测，写入时保留其他条目并返回被替换的旧值。
 
 在业务项目的 `.moonvy-mcp/components.json` 中，把设计稿组件名（图层的 `component`）对应到代码组件，AI 会直接复用而不是重写：
 
@@ -163,7 +179,13 @@ UI 双击即可打开，不用安装，也不需要 token。所有设计稿铺�
 }
 ```
 
-精确名称优先，其次是最长的 `前缀/*`。未映射的组件列在 `unmappedComponents` 中。
+精确名称优先，其次是最长的 `前缀/*`。未映射的组件列在 `unmappedComponents` 中。已映射的组件不再展开内部图层，只返回 `variant`（变体属性）和 `texts`（其中的文字）；需要时用 `nodeId` 查看内部。
+
+`.moonvy-mcp/tokens.json` 把设计稿的样式名或变量名对应到代码写法，返回时列在 `codeTokens` 和 `unmappedTokens` 中：
+
+```json
+{ "Brand/Primary": "var(--color-primary)" }
+```
 
 ## Android / iOS
 
@@ -189,7 +211,7 @@ UI 双击即可打开，不用安装，也不需要 token。所有设计稿铺�
 | `MOONVY_CACHE_TTL_MS`                  | 否   | genome 缓存，默认 300000；设计稿有新版本时会提前重新下载                                                          |
 | `MOONVY_MAX_GENOME_BYTES`              | 否   | 下载上限，默认 50MB                                                                                               |
 | `MOONVY_MAX_GENOME_UNCOMPRESSED_BYTES` | 否   | 解压后上限，默认 200MB                                                                                            |
-| `MOONVY_DEBUG`                         | 否   | `1` 输出调试日志到 stderr                                                                                         |
+| `MOONVY_DEBUG`                         | 否   | `1` 输出调试日志到 stderr，并提供 3 个排查用的工具                                                                |
 
 ## 安全边界
 

@@ -18,18 +18,25 @@ English | [简体中文](./architecture.md)
                             │
 ┌───────────────────────────▼─────────────────────────────────┐
 │ server.ts         Creates the McpServer and registers tools  │
+│ prompts.ts        implement / review / update prompts        │
 ├─────────────────────────────────────────────────────────────┤
 │ tools/            MCP protocol layer                         │
 │   schemas.ts        Shared zod schemas and value ranges      │
-│   project.ts        parse_url, list_pages, audit_project     │
+│   project.ts        list_pages, audit_project                │
 │   design.ts         get_design, list_layers, get_node_style  │
 │                     get_tree, extract_tokens, get_ui_spec    │
+│                     compare_designs                          │
 │   assets.ts         list_slices, export_slices,              │
 │                     download_asset, get_screenshot          │
+│                     inspect_region                           │
 │   catalog.ts       project index, missing images, diff_design │
 │   tree.ts          tree output: components, format, budget  │
 │   budget.ts        fits layers into a character budget      │
-│   cache.ts          cache_stats, clear_cache                 │
+│   codeMap.ts        map_code                                 │
+│   missing.ts        missing-artwork report of design tools   │
+│   notes.ts          picks the notes relevant to a result     │
+│   debug.ts          parse_url, cache_stats, clear_cache      │
+│                     (MOONVY_DEBUG=1 only)                    │
 │   response.ts       ok / fail result wrappers                │
 ├─────────────────────────────────────────────────────────────┤
 │ core/             Business logic (no MCP SDK dependency)     │
@@ -43,14 +50,23 @@ English | [简体中文](./architecture.md)
 │     fill.ts           Colors and gradients → CSS             │
 │     layout.ts         Rectangles and parent-relative offsets │
 │     units.ts          px / rpx conversion                    │
+│     flow.ts           rows and columns, given or inferred   │
+│     autoLayout.ts     auto layout set by the designer       │
+│     component.ts      component names and variants          │
+│     variables.ts      design variables and their modes      │
 │     compact.ts       compact tree, shared styles            │
 │     native.ts        dp / pt styles for Android and iOS     │
 │     format.ts        one line per layer text format         │
 │   slices.ts         Slice export (sharp, pdf-lib, @jsquash/jxl) │
 │   assets.ts         Single asset download                    │
-│   screenshot.ts     snapshot download and resizing          │
+│   screenshot.ts     snapshot download, resizing, segments   │
+│   locate.ts         where layers are on the artboard         │
+│   compare.ts        implementation vs. design comparison    │
+│   codeMap.ts        code candidates and saved mappings      │
 │   components.ts    design component → code component        │
 │   diff.ts          design snapshots and comparison          │
+│   designCompare.ts  differences between two designs          │
+│   inspect.ts        region crops with numbered layers        │
 │   http.ts           HTTP requests with timeouts and size caps │
 │   cache.ts          In-memory cache with TTL and size bound  │
 │   url.ts             Moonvy URL parsing                      │

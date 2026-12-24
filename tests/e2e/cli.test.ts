@@ -70,13 +70,13 @@ describe("CLI (dist/index.js)", () => {
         command: process.execPath,
         args: [BIN],
         cwd: dir,
-        env: { ...process.env, MOONVY_ENV_FILE: join(dir, ".env") },
+        env: { ...process.env, MOONVY_ENV_FILE: join(dir, ".env"), MOONVY_DEBUG: "1" },
       });
       const client = new Client({ name: "e2e", version: "0.0.0" });
       await client.connect(transport);
 
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(23);
+      expect(tools).toHaveLength(26);
 
       const parsed = await client.callTool({
         name: "moonvy_parse_url",
@@ -98,7 +98,7 @@ describe("CLI (dist/index.js)", () => {
       command: process.execPath,
       args: [BIN],
       cwd: tmpdir(),
-      env: { PATH: process.env.PATH ?? "" },
+      env: { PATH: process.env.PATH ?? "", MOONVY_DEBUG: "1" },
       stderr: "pipe",
     });
     const client = new Client({ name: "e2e", version: "0.0.0" });

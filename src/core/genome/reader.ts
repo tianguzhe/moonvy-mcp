@@ -29,10 +29,13 @@ import {
   records,
   stringify,
 } from "../../utils/record";
+import { isFloating, readAutoLayout, readSizing } from "./autoLayout";
+import { readComponent } from "./component";
 import { usesByteChannels } from "./fill";
 import { getRect, relativeMetrics } from "./layout";
 import { extractNodeStyle, isNodeVisible } from "./style";
 import { inferDesignUnits } from "./units";
+import { boundVariableIds, describeVariable } from "./variables";
 
 /** 节点及其父图层。 */
 export interface FoundNode {
@@ -417,9 +420,15 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
       };
       if (style.typography?.text) output.text = style.typography.text;
       if (hasSlices(node)) output.hasSlice = true;
-      const component = getString(node.masterName);
-      if (component) output.component = component;
-      if (withStyle) output.style = style;
+      Object.assign(output, readComponent(asRecord(genome), node));
+      if (withStyle) {
+        const autoLayout = readAutoLayout(asRecord(genome), node);
+        const sizing = readSizing(node, parent);
+        if (autoLayout) output.autoLayout = autoLayout;
+        if (sizing) output.sizing = sizing;
+        if (isFloating(node, parent)) output.floating = true;
+        output.style = style;
+      }
       siblings.push(output);
 
       const children = childrenOf(node).filter(isShown);
@@ -476,6 +485,7 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
       );
       namedStyles.set(key, { kind, name, css: Object.fromEntries(defined), count: 1 });
     };
+    const variableUses = new Map<string, number>();
     const colors: string[] = [];
     const gradients: string[] = [];
     const fonts = new Map<string, FontUsage>();
@@ -502,6 +512,9 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
       if (!style.visible) return;
       // 状态栏由操作系统绘制，其中的字体不需要打包。
       const inStatusBar = insideStatusBar || STATUS_BAR_RE.test(stringify(node.name));
+      for (const id of boundVariableIds(asRecord(genome), node, byteChannels === true)) {
+        variableUses.set(id, (variableUses.get(id) ?? 0) + 1);
+      }
       addNamedStyle("fill", style.styleNames?.fill, { background: style.css.background });
       addNamedStyle("variable", style.styleNames?.variable, {
         color: style.typography?.color ?? style.fills.at(-1),
@@ -590,9 +603,16 @@ export const createGenomeReader = (genome: unknown, unitConfig: UnitConfig): Gen
       }
       return [...map.values()].sort((a, b) => b.count - a.count);
     };
+    const variables = [...variableUses]
+      .toSorted(([, a], [, b]) => b - a)
+      .flatMap(([id, count]) => {
+        const variable = describeVariable(asRecord(genome), id, byteChannels === true);
+        return variable ? [{ ...variable, count }] : [];
+      });
     return {
       units: unitsFor(roots[0]?.node ?? null),
       namedStyles: [...namedStyles.values()].sort((a, b) => b.count - a.count),
+      ...(variables.length > 0 ? { variables } : {}),
       colorCounts: countOf(colors),
       fontSizeCounts: countOf(fontSizes),
       spacingCounts: countOf(spacing),

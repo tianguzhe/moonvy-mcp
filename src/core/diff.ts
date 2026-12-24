@@ -11,9 +11,9 @@ import { redact } from "../utils/redact";
 import { workspaceDataDir } from "./catalog";
 import { createGenomeReader, type GenomeReader } from "./genome/reader";
 
-type FieldValue = string | number;
+export type FieldValue = string | number;
 
-interface SnapshotLayer {
+export interface SnapshotLayer {
   id: string;
   parentId: string | null;
   name: string;
@@ -33,19 +33,19 @@ export interface DesignSnapshot {
   layers: SnapshotLayer[];
 }
 
-interface LayerRef {
+export interface LayerRef {
   id: string;
   name: string;
   /** 从画板到该图层的名称路径。 */
   path: string;
 }
 
+export type FieldChanges = Record<string, { from: FieldValue | null; to: FieldValue | null }>;
+
 export interface DesignDiff {
   added: (LayerRef & { layers: number })[];
   removed: (LayerRef & { layers: number })[];
-  changed: (LayerRef & {
-    changes: Record<string, { from: FieldValue | null; to: FieldValue | null }>;
-  })[];
+  changed: (LayerRef & { changes: FieldChanges })[];
 }
 
 export interface DiffResult {
@@ -62,7 +62,7 @@ export interface DiffResult {
 }
 
 /** 每类改动最多返回的条数，总数见 `counts`。 */
-const MAX_LISTED = 100;
+export const MAX_LISTED = 100;
 const GEOMETRY_KEYS = new Set(["left", "top", "width", "height", "position"]);
 
 const fieldsOf = (node: LayerTreeNode, reader: GenomeReader): SnapshotLayer["fields"] => {
@@ -87,11 +87,12 @@ const fieldsOf = (node: LayerTreeNode, reader: GenomeReader): SnapshotLayer["fie
   };
 };
 
-/** 生成设计稿快照；切图内部的图形不展开，其变化由切图 ID 反映。 */
-export const createSnapshot = (design: DesignData): DesignSnapshot => {
+/** 生成设计稿（或其中一个图层）的快照；切图内部的图形不展开，其变化由切图 ID 反映。 */
+export const createSnapshot = (design: DesignData, nodeId?: string): DesignSnapshot => {
   // 固定用 px：若沿用服务配置，修改单位设置后所有图层都会被误报为改动。
   const reader = createGenomeReader(design.genome, { ...DEFAULT_UNIT_CONFIG, cssUnit: "px" });
   const { tree, truncated } = reader.buildTree({
+    nodeId,
     maxDepth: TRAVERSAL_LIMITS.hardMaxDepth,
     maxNodes: TRAVERSAL_LIMITS.hardMaxNodes,
     collapseSlices: true,
@@ -122,10 +123,13 @@ export const createSnapshot = (design: DesignData): DesignSnapshot => {
   return redact(snapshot) as DesignSnapshot;
 };
 
-const indexById = (snapshot: DesignSnapshot): Map<string, SnapshotLayer> =>
+export const indexById = (snapshot: DesignSnapshot): Map<string, SnapshotLayer> =>
   new Map(snapshot.layers.map((layer) => [layer.id, layer]));
 
-const refOf = (layer: SnapshotLayer, layers: ReadonlyMap<string, SnapshotLayer>): LayerRef => {
+export const refOf = (
+  layer: SnapshotLayer,
+  layers: ReadonlyMap<string, SnapshotLayer>,
+): LayerRef => {
   const names: string[] = [];
   const seen = new Set<string>();
   for (let current: SnapshotLayer | undefined = layer; current && !seen.has(current.id);) {
@@ -137,9 +141,9 @@ const refOf = (layer: SnapshotLayer, layers: ReadonlyMap<string, SnapshotLayer>)
 };
 
 /** 只在 `own` 中存在的图层；整组新增或删除时只列最外层，附带组内图层数。 */
-const onlyIn = (
+export const onlyIn = (
   own: ReadonlyMap<string, SnapshotLayer>,
-  other: ReadonlyMap<string, SnapshotLayer>,
+  other: { has: (id: string) => boolean },
 ): DesignDiff["added"] => {
   const roots = new Map<string, DesignDiff["added"][number]>();
   // 图层按父在前、子在后的顺序保存，子图层总能找到父图层所属的最外层。
@@ -159,6 +163,30 @@ const onlyIn = (
   return [...roots.values()];
 };
 
+/**
+ * 两个 `slice` 字段是否为同一张图。月维每次导出 SVG 都会生成新的内部 ID，
+ * 哈希随之改变，而画面没有变化，因此任一格式的文件相同即可。
+ */
+const isSameSlice = (a: FieldValue | null, b: FieldValue | null): boolean => {
+  const files = new Set(String(a ?? "").split(","));
+  return String(b ?? "")
+    .split(",")
+    .some((file) => file !== "" && files.has(file));
+};
+
+/** 取值不同的字段；只有一方有的字段，另一方为 null。 */
+export const changesBetween = (
+  from: Record<string, FieldValue | null>,
+  to: Record<string, FieldValue | null>,
+): FieldChanges => {
+  const changes: FieldChanges = {};
+  for (const key of new Set([...Object.keys(from), ...Object.keys(to)])) {
+    const [a, b] = [from[key] ?? null, to[key] ?? null];
+    if (a !== b && !(key === "slice" && isSameSlice(a, b))) changes[key] = { from: a, to: b };
+  }
+  return changes;
+};
+
 /** 按图层 ID 比较两份快照。 */
 export const compareSnapshots = (before: DesignSnapshot, after: DesignSnapshot): DesignDiff => {
   const previous = indexById(before);
@@ -167,21 +195,10 @@ export const compareSnapshots = (before: DesignSnapshot, after: DesignSnapshot):
   for (const layer of current.values()) {
     const old = previous.get(layer.id);
     if (!old) continue;
-    const from: Record<string, FieldValue | null> = {
-      ...old.fields,
-      type: old.type,
-      parent: old.parentId,
-    };
-    const to: Record<string, FieldValue | null> = {
-      ...layer.fields,
-      type: layer.type,
-      parent: layer.parentId,
-    };
-    const changes: DesignDiff["changed"][number]["changes"] = {};
-    for (const key of new Set([...Object.keys(from), ...Object.keys(to)])) {
-      const [a, b] = [from[key] ?? null, to[key] ?? null];
-      if (a !== b) changes[key] = { from: a, to: b };
-    }
+    const changes = changesBetween(
+      { ...old.fields, type: old.type, parent: old.parentId },
+      { ...layer.fields, type: layer.type, parent: layer.parentId },
+    );
     if (Object.keys(changes).length > 0) changed.push({ ...refOf(layer, current), changes });
   }
   return { added: onlyIn(current, previous), removed: onlyIn(previous, current), changed };

@@ -213,7 +213,7 @@ const resolveLayerAsset = (
 };
 
 /** 解析顶层文件（源文件或预览图）的下载地址。 */
-const resolveFileAsset = (node: GenomeNode, requestedType: AssetType): AssetSource => {
+export const resolveFileAsset = (node: GenomeNode, requestedType: AssetType): AssetSource => {
   const preview = asRecord(node.preview);
   const url =
     requestedType === "snapshot"

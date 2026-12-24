@@ -60,23 +60,7 @@ describe("tool 结果包装", () => {
     const { fail, ok, tool } = await import("../../src/tools/response");
     const wrapped = tool(async (value: { token: string }) => ({ token: value.token }));
 
-    expect(await wrapped({ token: "secret" })).toEqual({
-      content: [{ type: "text", text: '{"token":"[REDACTED]"}' }],
-    });
-    expect(ok({ a: 1 }).isError).toBeUndefined();
-    expect(fail(new Error("Bearer abc.def"))).toEqual({
-      isError: true,
-      content: [{ type: "text", text: "Moonvy MCP error: Bearer [REDACTED]" }],
-    });
-  });
-});
-
-describe("tool 结果包装", () => {
-  it("返回值序列化为 JSON 文本，异常转换为 isError 结果", async () => {
-    const { fail, ok, tool } = await import("../../src/tools/response");
-    const wrapped = tool(async (value: { token: string }) => ({ token: value.token }));
-
-    expect(await wrapped({ token: "secret" })).toEqual({
+    expect(await wrapped({ token: "secret" }, {} as never)).toEqual({
       content: [{ type: "text", text: '{"token":"[REDACTED]"}' }],
     });
     expect(ok({ a: 1 }).isError).toBeUndefined();

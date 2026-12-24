@@ -18,18 +18,25 @@
                             │
 ┌───────────────────────────▼─────────────────────────────────┐
 │ server.ts         创建 McpServer，注册 tools                 │
+│ prompts.ts        还原、走查、改稿更新的提示词               │
 ├─────────────────────────────────────────────────────────────┤
 │ tools/            MCP 协议层                                 │
 │   schemas.ts        共享的 zod schema 与取值范围              │
-│   project.ts        parse_url、list_pages、audit_project     │
+│   project.ts        list_pages、audit_project                │
 │   design.ts         get_design、list_layers、get_node_style  │
 │                     get_tree、extract_tokens、get_ui_spec    │
+│                     compare_designs                          │
 │   assets.ts         list_slices、export_slices、             │
 │                     download_asset、get_screenshot          │
+│                     inspect_region                           │
 │   catalog.ts       项目索引、缺图记录、diff_design          │
 │   tree.ts          图层树输出：组件映射、格式、字符预算     │
 │   budget.ts        按字符预算减少图层                       │
-│   cache.ts          cache_stats、clear_cache                 │
+│   codeMap.ts        map_code                                 │
+│   missing.ts        各设计工具共用的缺图提示                  │
+│   notes.ts          按返回内容挑选实现说明                    │
+│   debug.ts          parse_url、cache_stats、clear_cache       │
+│                     （仅 MOONVY_DEBUG=1）                     │
 │   response.ts       ok / fail 结果包装                       │
 ├─────────────────────────────────────────────────────────────┤
 │ core/             业务逻辑层（不依赖 MCP SDK）                │
@@ -42,14 +49,23 @@
 │     fill.ts           颜色、渐变 → CSS                       │
 │     layout.ts         矩形与父子相对坐标                      │
 │     units.ts          px / rpx 单位换算                      │
+│     flow.ts           行列布局：设计稿数据优先，其次推断     │
+│     autoLayout.ts     设计稿自带的自动布局                   │
+│     component.ts      组件名与变体                          │
+│     variables.ts      设计变量与各模式取值                   │
 │     compact.ts       精简图层树、提取重复样式               │
 │     native.ts        原生平台（dp / pt）样式                │
 │     format.ts        每行一个图层的文本格式                 │
 │   slices.ts         切图导出（sharp、pdf-lib、@jsquash/jxl）  │
 │   assets.ts         单个资源下载                              │
-│   screenshot.ts     截图下载与缩放                          │
+│   screenshot.ts     截图下载、缩放与长页面分段              │
+│   locate.ts         图层在画板中的位置                       │
+│   compare.ts        实现截图与设计图对比                    │
+│   codeMap.ts        查找代码候选、写入映射                  │
 │   components.ts    设计稿组件 → 代码组件                    │
 │   diff.ts          设计稿快照与对比                         │
+│   designCompare.ts  两个设计稿或图层之间的对比                │
+│   inspect.ts        区域裁图与编号标注                       │
 │   http.ts           带超时与大小上限的 HTTP 请求              │
 │   cache.ts          带 TTL 和容量上限的内存缓存               │
 │   url.ts             月维链接解析                             │

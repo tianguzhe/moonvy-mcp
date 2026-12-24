@@ -24,14 +24,15 @@
 
 ## 最终版的工具分层
 
-| 层级     | 工具                                                                                                      | 作用                                    |
-| -------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| 导航     | `moonvy_parse_url`、`moonvy_list_pages`                                                                   | 校验 URL、递归列项目目录和设计文件      |
-| 设计读取 | `moonvy_get_design`、`moonvy_list_layers`、`moonvy_get_node_style`、`moonvy_get_tree`                     | 获取元数据、图层索引、单节点样式和树    |
-| 前端还原 | `moonvy_get_ui_spec`、`moonvy_extract_tokens`                                                             | 一次返回实现所需的样式树、CSS 和 token  |
-| 资源     | `moonvy_list_slices`、`moonvy_export_slices`、`moonvy_download_asset`、`moonvy_get_screenshot`            | 列出切图、批量导出和下载资源            |
-| 项目索引 | `moonvy_sync_project`、`moonvy_search_designs`、`moonvy_get_tree_by_name`、`moonvy_record_missing_images` | 按页面名、ID、URL、别名和标签查找设计稿 |
-| 运维     | `moonvy_clear_cache`                                                                                      | 设计稿更新后清理内存缓存                |
+| 层级     | 工具                                                                                                                    | 作用                                    |
+| -------- | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| 导航     | `moonvy_list_pages`、`moonvy_audit_project`                                                                             | 递归列项目目录和设计文件、批量审计      |
+| 设计读取 | `moonvy_get_design`、`moonvy_list_layers`、`moonvy_get_node_style`、`moonvy_get_tree`、`moonvy_compare_designs`         | 获取元数据、图层索引、单节点样式和树    |
+| 前端还原 | `moonvy_get_ui_spec`、`moonvy_extract_tokens`                                                                           | 一次返回实现所需的样式树、CSS 和 token  |
+| 资源     | `moonvy_list_slices`、`moonvy_export_slices`、`moonvy_download_asset`、`moonvy_get_screenshot`、`moonvy_inspect_region` | 列出切图、批量导出和下载资源            |
+| 项目索引 | `moonvy_sync_project`、`moonvy_search_designs`、`moonvy_get_tree_by_name`、`moonvy_record_missing_images`               | 按页面名、ID、URL、别名和标签查找设计稿 |
+| 代码映射 | `moonvy_map_code`                                                                                                       | 把设计稿的组件和样式名对应到项目代码    |
+| 排查     | `moonvy_parse_url`、`moonvy_cache_stats`、`moonvy_clear_cache`（需 `MOONVY_DEBUG=1`）                                   | 拆解链接、查看和清理缓存                |
 
 ## 关键工程决策
 
@@ -46,7 +47,7 @@
 
 ## 使用建议
 
-首次使用先调用 `moonvy_sync_project`。开发时优先 `moonvy_search_designs` 或 `moonvy_get_tree_by_name`，确定唯一设计稿后先用 `moonvy_get_design` 看大纲和整图，再用 `moonvy_get_ui_spec` 传 `nodeId` 精读所需区块。需要精确定位一个元素时，用 `moonvy_list_layers` 找到 node ID，再调用 `moonvy_get_node_style`。需要导出资源时先列出切图，再批量导出。
+首次使用先调用 `moonvy_sync_project`。开发时用 `moonvy_search_designs` 按名称查找，确定唯一设计稿后先用 `moonvy_get_design` 看大纲和整图，再用 `moonvy_get_ui_spec` 传 `nodeId` 精读所需区块。需要精确定位一个元素时，用 `moonvy_list_layers` 找到 node ID，再调用 `moonvy_get_node_style`。需要导出资源时先列出切图，再批量导出。
 
 ## 限制
 

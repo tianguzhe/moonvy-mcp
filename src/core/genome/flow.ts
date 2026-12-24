@@ -1,20 +1,24 @@
-import type { LayerTreeNode } from "../../types/style";
+import type { AutoLayout, LayerTreeNode } from "../../types/style";
 
 /** 由坐标推断出的排列方式，长度单位为源 px。 */
 export interface Flow {
   mode: "row" | "column";
   /** 相邻两项的间距，长度为项数减一；只有一项时为空。 */
   gaps: number[];
-  align?: "start" | "center" | "end" | "stretch";
+  align?: AutoLayout["align"];
   /** 按视觉顺序排列：数字为 `children` 的下标，对象为没有对应图层的分组。 */
   items: (number | Flow)[];
 }
 
 export interface ContainerFlow extends Flow {
-  /** 仅用于底色上的单个内容，表示水平居中。 */
-  justify?: "center";
+  /** 由坐标推断时仅用于底色上的单个内容，表示水平居中。 */
+  justify?: AutoLayout["justify"];
   /** 上、右、下、左；内容超出容器时省略。 */
   padding?: [number, number, number, number];
+  /** 来自设计师设置的自动布局，而不是由坐标推断。 */
+  fromDesign?: true;
+  wrap?: true;
+  crossGap?: number;
 }
 
 /** 坐标容差（源 px）；设计稿常有 1-2px 的手工误差。 */
@@ -158,7 +162,7 @@ const isTilted = (node: LayerTreeNode): boolean => {
 };
 
 /**
- * 从子图层坐标推断行列布局。月维数据不含自动布局信息，只能依据几何关系；
+ * 从子图层坐标推断行列布局，用于没有自动布局数据的设计稿（如 Sketch 来源）；
  * 错误的布局比没有更糟，因此有重叠、旋转或子图层不完整时返回 null。
  */
 export const inferContainerFlow = (node: LayerTreeNode): ContainerFlow | null => {
@@ -194,4 +198,60 @@ export const inferContainerFlow = (node: LayerTreeNode): ContainerFlow | null =>
   if (!flow) return null;
   if (Math.min(...padding) < -FLOW_TOLERANCE) return flow;
   return { ...flow, padding: clampPadding(padding) };
+};
+
+/**
+ * 设计师设置的自动布局。字段没有官方文档，因此逐项与坐标核对：
+ * 起始内边距或间距对不上，说明字段含义或版本与预期不同，返回 null 改用坐标推断。
+ */
+export const nativeFlow = (node: LayerTreeNode): ContainerFlow | null => {
+  const { autoLayout, children = [] } = node;
+  if (!autoLayout || node.childCount !== undefined || autoLayout.gap < 0) return null;
+  const { mode, gap, padding, justify, align, wrap, crossGap } = autoLayout;
+  const [top, , , left] = padding;
+  const items = children.flatMap((child, index): Item[] =>
+    child.floating || child.style?.visible === false
+      ? []
+      : [
+          {
+            index,
+            left: child.relativeX,
+            top: child.relativeY,
+            right: child.relativeX + child.width,
+            bottom: child.relativeY + child.height,
+          },
+        ],
+  );
+  if (items.length === 0 || items.some(({ index }) => isTilted(children[index] ?? node)))
+    return null;
+
+  const [main, cross] = mode === "row" ? [ROW, COLUMN] : [COLUMN, ROW];
+  const sorted = items.toSorted(
+    (a, b) => (wrap ? a[cross.start] - b[cross.start] : 0) || a[main.start] - b[main.start],
+  );
+  const near = (a: number, b: number): boolean => Math.abs(a - b) <= FLOW_TOLERANCE;
+  const box = boundsOf(items);
+  const [mainStart, crossStart] = mode === "row" ? [left, top] : [top, left];
+  if (justify === "start" && !near(box[main.start], mainStart)) return null;
+  if (align === "start" && !near(box[cross.start], crossStart)) return null;
+  const spreads = justify === "space-between";
+  if (!wrap && !spreads) {
+    const measured = gapsBetween(
+      sorted.map((item) => [item]),
+      main,
+    );
+    if (measured.some((value) => !near(value, gap))) return null;
+  }
+  return {
+    mode,
+    fromDesign: true,
+    // 两端对齐时间距由剩余空间决定，设计稿中的数值没有意义。
+    gaps: sorted.length > 1 && !spreads ? [gap] : [],
+    ...(align ? { align } : {}),
+    ...(justify && justify !== "start" ? { justify } : {}),
+    ...(wrap ? { wrap } : {}),
+    ...(crossGap !== undefined ? { crossGap } : {}),
+    padding: clampPadding(padding),
+    items: sorted.map(({ index }) => index),
+  };
 };

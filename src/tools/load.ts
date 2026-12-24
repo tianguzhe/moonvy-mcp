@@ -1,3 +1,4 @@
+import type { AssetDependencies } from "../core/assets";
 import type { GenomeReader } from "../core/genome/reader";
 import { isMoonvyError, MoonvyError } from "../errors";
 import type { DesignData, MoonvyIds } from "../types/moonvy";
@@ -14,6 +15,12 @@ export const loadDesign = async (
   const design = await context.client.getDesignData(url);
   return { design, reader: context.createReader(design.genome, platform) };
 };
+
+/** 下载资源所需的依赖，共用服务的资源缓存。 */
+export const assetDependencies = <Reader extends AssetDependencies["reader"]>(
+  { fetchImpl, assetCache, assetInflight }: ToolContext,
+  reader: Reader,
+): AssetDependencies & { reader: Reader } => ({ reader, fetchImpl, assetCache, assetInflight });
 
 /** 查询设计稿所在文件夹的名称，用于提示用户到月维中定位；设计稿在项目根目录时返回 null。 */
 export const loadFolderName = async (

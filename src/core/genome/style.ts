@@ -4,6 +4,7 @@ import type {
   DesignUnits,
   EffectStyle,
   NodeStyle,
+  TextTransform,
   TypographyStyle,
 } from "../../types/style";
 import { roundTo } from "../../utils/number";
@@ -19,32 +20,13 @@ import {
 import { colorToCss, fillToCss, normalizeFillDetail } from "./fill";
 import { getRect, relativeMetrics } from "./layout";
 import { cssLength, cssNumber } from "./units";
+import { boundColorName } from "./variables";
 
 /** 读取关联样式的名称；字段缺失时省略。 */
 const linkedStyleName = (genome: Genome, group: string, id: unknown): string | undefined => {
   if (id === undefined || id === null || id === "") return undefined;
   const linked = records(asRecord(genome.styles)[group]).find((style) => style.id === id);
   return getString(linked?.name) ?? undefined;
-};
-
-/**
- * 填充所绑定的设计变量名。设计师可能在绑定后又单独改色，绑定关系却仍保留，
- * 因此只有颜色与变量的某个模式一致时才返回，否则会误导为使用主题色。
- */
-const boundVariableName = (
-  genome: Genome,
-  fill: unknown,
-  byteChannels: boolean,
-): string | undefined => {
-  const { varBind, color, type } = asRecord(fill);
-  const variableId = getString(asRecord(asRecord(varBind).color).variableId);
-  if (!variableId || type !== "color") return undefined;
-  const variable = asRecord(asRecord(asRecord(genome.variables).all)[variableId]);
-  const actual = colorToCss(color, 1, byteChannels);
-  const matches = Object.values(asRecord(variable.valuesByMode)).some(
-    (value) => colorToCss(value, 1, byteChannels) === actual,
-  );
-  return matches ? (getString(variable.name) ?? undefined) : undefined;
 };
 
 /** 读取节点自身的填充，没有则取关联样式的填充。 */
@@ -239,6 +221,17 @@ const topVisibleFill = (fills: readonly unknown[]): unknown =>
 const readLetterSpacing = (segment: GenomeNode): number | null =>
   roundTo(asRecord(segment.letterSpacing).value ?? segment.letterSpacing);
 
+const TEXT_CASES: readonly [RegExp, TextTransform][] = [
+  [/^upper/i, "uppercase"],
+  [/^lower/i, "lowercase"],
+  [/^(title|capital)/i, "capitalize"],
+];
+
+const readTextTransform = (segment: GenomeNode): TextTransform | undefined => {
+  const value = getString(segment.textCase) ?? "";
+  return TEXT_CASES.find(([pattern]) => pattern.test(value))?.[1];
+};
+
 /** 从首个文本段提取排版信息。 */
 const extractTypography = (
   node: GenomeNode,
@@ -289,8 +282,12 @@ const extractTypography = (
     };
   });
   const mixedMetrics = new Set(metrics.map((item) => JSON.stringify(item))).size > 1;
+  const transforms = records(textbox.segments).map(readTextTransform);
+  const mixedTransform = new Set(transforms).size > 1;
+  const textTransform = mixedTransform ? undefined : readTextTransform(source);
   const segments = asArray(textbox.segments).map((raw, index) => {
     const seg = asRecord(raw);
+    const segTransform = mixedTransform ? transforms[index] : undefined;
     const decoration = mixedDecoration ? decorations[index] : undefined;
     const segFills = seg.fills ?? seg.fill;
     const segFill = topVisibleFill(asArray(segFills));
@@ -302,6 +299,7 @@ const extractTypography = (
       color: fillToCss(segFill, byteChannels, box),
       ...(mixedMetrics ? metrics[index] : {}),
       ...(decoration && decoration !== "none" ? { textDecoration: decoration } : {}),
+      ...(segTransform ? { textTransform: segTransform } : {}),
       ...(isItalic(seg) ? { italic: true as const } : {}),
     };
   });
@@ -324,6 +322,7 @@ const extractTypography = (
     letterSpacing: readLetterSpacing(source),
     textAlign: getString(source.textAlign) ?? getString(textbox.align),
     textDecoration: mixedDecoration ? null : getString(source.textDecoration),
+    ...(textTransform ? { textTransform } : {}),
     // Sketch 来源的下划线常与画面不符：可能是删除线，也可能根本没有。
     decorationVerified,
     postScriptName: getString(fontName.postscriptName),
@@ -624,7 +623,7 @@ export const extractNodeStyle = (
   );
 
   const textFills = asRecord(asArray(asRecord(node.textbox).segments)[0]).fills;
-  const variableName = boundVariableName(
+  const variableName = boundColorName(
     genome,
     topVisibleFill(node.type === "text" ? asArray(textFills) : fills),
     byteChannels,
@@ -836,6 +835,7 @@ export const styleToCss = (
     if (text.singleLine) css.whiteSpace = keepSpaces ? "pre" : "nowrap";
     else if (keepSpaces) css.whiteSpace = "pre-wrap";
     if (text.textAlign) css.textAlign = text.textAlign;
+    if (text.textTransform) css.textTransform = text.textTransform;
     if (text.decorationVerified && text.textDecoration && text.textDecoration !== "none") {
       css.textDecoration = decorationToCss(text.textDecoration);
     }

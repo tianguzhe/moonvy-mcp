@@ -13,6 +13,8 @@ export interface ToolContext {
   /** 创建 genome 读取器；未指定平台时使用服务配置。 */
   createReader: (genome: Genome, platform?: Platform) => GenomeReader;
   defaultPlatform: Platform;
+  /** 是否提供排查问题用的工具。 */
+  debug: boolean;
   /** 可注入的 `fetch`，用于下载资源。 */
   fetchImpl?: Fetch;
   /** 共享资源字节缓存，跨截图、下载和切图导出复用。 */

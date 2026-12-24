@@ -1,11 +1,12 @@
-import sharp from "sharp";
+import sharp, { type Sharp } from "sharp";
 
 import { MoonvyError } from "../errors";
-import type { DesignData, GenomeNode } from "../types/moonvy";
+import type { DesignData } from "../types/moonvy";
 import { asRecord } from "../utils/record";
 import { fetchAsset, resolveAssetSource, type AssetDependencies } from "./assets";
 import { getRect, relativeMetrics } from "./genome/layout";
 import type { GenomeReader } from "./genome/reader";
+import { ASPECT_TOLERANCE, idOf } from "./locate";
 
 export interface Screenshot {
   name: string;
@@ -19,7 +20,6 @@ export interface Screenshot {
   renderedScope: "node" | "ancestor-crop" | "ancestor-full" | "file-preview";
   width: number;
   height: number;
-  mimeType: "image/jpeg";
   data: Buffer;
 }
 
@@ -29,11 +29,6 @@ interface Region {
   width: number;
   height: number;
 }
-
-/** 快照与图层的宽高比允许的相对误差，仅用于吸收取整。 */
-const ASPECT_TOLERANCE = 0.02;
-
-const idOf = (node: GenomeNode): string => String(node.id ?? node.nodeId);
 
 /**
  * 图层在祖先快照中的像素区域。途中有旋转或翻转、快照比例与祖先图层不符、
@@ -80,12 +75,16 @@ const locateInSnapshot = (
   return { region: { left, top, width: right - left, height: bottom - top }, complete };
 };
 
-/** 下载图层快照或文件预览，裁剪到所请求的图层，并缩小到适合模型查看的尺寸。 */
-export const getScreenshot = async (
+/** 最长边，或分别限制宽高。 */
+export type ScreenshotSize = number | { width: number; height: number };
+
+/** 下载图层快照或文件预览，裁剪到所请求的图层，并缩小到指定范围内。 */
+const render = async (
   design: Pick<DesignData, "genome" | "node">,
   nodeId: string,
-  maxDimension: number,
+  size: ScreenshotSize,
   deps: AssetDependencies,
+  format: "jpeg" | "png",
 ): Promise<Screenshot> => {
   const asset = resolveAssetSource(design, nodeId, { type: "snapshot" }, deps.reader);
   const { bytes } = await fetchAsset(
@@ -95,6 +94,7 @@ export const getScreenshot = async (
     deps.assetInflight,
   );
   const requested = deps.reader.findNode(nodeId)?.node;
+  const { width, height } = typeof size === "number" ? { width: size, height: size } : size;
   try {
     const isOwn =
       asset.ownerId === null || (requested !== undefined && asset.ownerId === idOf(requested));
@@ -102,12 +102,12 @@ export const getScreenshot = async (
       ? null
       : locateInSnapshot(nodeId, asset.ownerId ?? "", await sharp(bytes).metadata(), deps.reader);
     const image = located ? sharp(bytes).extract(located.region) : sharp(bytes);
-    const { data, info } = await image
-      .resize(maxDimension, maxDimension, { fit: "inside", withoutEnlargement: true })
-      .flatten({ background: "#ffffff" })
-      // 关闭色度抽样，保证小号彩色文字清晰。
-      .jpeg({ quality: 85, chromaSubsampling: "4:4:4" })
-      .toBuffer({ resolveWithObject: true });
+    const resized = image
+      .resize(width, height, { fit: "inside", withoutEnlargement: true })
+      .flatten({ background: "#ffffff" });
+    const { data, info } = await (format === "png" ? resized.png() : toJpeg(resized)).toBuffer({
+      resolveWithObject: true,
+    });
     return {
       name: asset.name,
       sourceNodeId: asset.ownerId,
@@ -123,10 +123,75 @@ export const getScreenshot = async (
               : "ancestor-full",
       width: info.width,
       height: info.height,
-      mimeType: "image/jpeg",
       data,
     };
   } catch (cause) {
     throw new MoonvyError("DECODE_ERROR", "The snapshot is not a readable image.", { cause });
   }
+};
+
+/** 关闭色度抽样，保证小号彩色文字清晰。 */
+export const toJpeg = (image: Sharp): Sharp =>
+  image.jpeg({ quality: 85, chromaSubsampling: "4:4:4" });
+
+/** 返回 JPEG 截图。 */
+export const getScreenshot = (
+  design: Pick<DesignData, "genome" | "node">,
+  nodeId: string,
+  size: ScreenshotSize,
+  deps: AssetDependencies,
+): Promise<Screenshot> => render(design, nodeId, size, deps, "jpeg");
+
+/** 缩到最长边以内后，宽度低于该比例的长图看不清文字，需要分段。 */
+const MIN_WIDTH_RATIO = 0.35;
+/** 分段时的宽度与最长边之比。 */
+const SEGMENT_WIDTH_RATIO = 0.5;
+/** 单次返回的段数上限，避免长页面占满模型上下文。 */
+const MAX_SEGMENTS = 6;
+/** 尾段不足一段的该比例时并入上一段，避免单独返回一条几乎没有内容的图。 */
+const MIN_TAIL_RATIO = 0.15;
+const MAX_SEGMENTED_HEIGHT = 60_000;
+
+export interface SegmentedScreenshot extends Omit<Screenshot, "data"> {
+  /** 从上到下的分段；没有拆分时只有一段。`y` 以缩放后的整图为准。 */
+  images: { y: number; height: number; data: Buffer }[];
+  /** 总段数，可能多于 `images`。 */
+  segments: number;
+}
+
+/** 同 `getScreenshot`，但长图按宽度缩放并拆成多段，否则 750×6000 的页面只剩 128px 宽。 */
+export const getSegmentedScreenshot = async (
+  design: Pick<DesignData, "genome" | "node">,
+  nodeId: string,
+  maxDimension: number,
+  deps: AssetDependencies,
+  firstSegment = 1,
+): Promise<SegmentedScreenshot> => {
+  const { data, ...shot } = await getScreenshot(design, nodeId, maxDimension, deps);
+  const isTooNarrow = shot.height >= maxDimension && shot.width < maxDimension * MIN_WIDTH_RATIO;
+  const page = isTooNarrow
+    ? await render(
+        design,
+        nodeId,
+        { width: Math.round(maxDimension * SEGMENT_WIDTH_RATIO), height: MAX_SEGMENTED_HEIGHT },
+        deps,
+        "png",
+      )
+    : null;
+  const segments = page ? Math.max(1, Math.ceil(page.height / maxDimension - MIN_TAIL_RATIO)) : 1;
+  if (firstSegment > segments) {
+    throw new MoonvyError("VALIDATION", `The screenshot only has ${segments} segment(s).`);
+  }
+  if (!page) return { ...shot, images: [{ y: 0, height: shot.height, data }], segments };
+  const count = Math.min(MAX_SEGMENTS, segments - firstSegment + 1);
+  const images = await Promise.all(
+    Array.from({ length: count }, async (_, index) => {
+      const y = (firstSegment - 1 + index) * maxDimension;
+      const isLast = firstSegment + index === segments;
+      const height = isLast ? page.height - y : maxDimension;
+      const region = { left: 0, top: y, width: page.width, height };
+      return { y, height, data: await toJpeg(sharp(page.data).extract(region)).toBuffer() };
+    }),
+  );
+  return { ...shot, width: page.width, height: page.height, images, segments };
 };

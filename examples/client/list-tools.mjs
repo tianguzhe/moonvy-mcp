@@ -1,4 +1,4 @@
-// 列出服务暴露的工具，并调用一个无需令牌的工具。
+// 列出服务暴露的工具，并调用一个无需令牌的工具（仅在 MOONVY_DEBUG=1 时提供）。
 // 用法：bun examples/client/list-tools.mjs
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -6,6 +6,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: ["dist/index.js"],
+  env: { ...process.env, MOONVY_DEBUG: "1" },
   stderr: "pipe",
 });
 const client = new Client({ name: "moonvy-example", version: "0.0.0" });

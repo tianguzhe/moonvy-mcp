@@ -1,8 +1,25 @@
 import { tool } from "./response";
+import { designUrlSchema } from "./schemas";
 import type { ToolModule } from "./types";
 
-/** `moonvy_clear_cache`：清空设计稿缓存。 */
-export const registerCacheTools: ToolModule = (server, { client, assetCache, assetInflight }) => {
+/** 排查问题用的工具，仅在 `MOONVY_DEBUG=1` 时提供，平时不占用模型上下文。 */
+export const registerDebugTools: ToolModule = (
+  server,
+  { client, assetCache, assetInflight, debug },
+) => {
+  if (!debug) return;
+  server.registerTool(
+    "moonvy_parse_url",
+    {
+      title: "Parse Moonvy URL",
+      description:
+        "Validate a Moonvy URL and return its project, directory and file IDs. Does not require authentication.",
+      inputSchema: { url: designUrlSchema },
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    tool(async ({ url }) => client.parseUrl(url)),
+  );
+
   server.registerTool(
     "moonvy_cache_stats",
     {

@@ -19,9 +19,10 @@ export interface CodeComponent {
   notes?: string;
 }
 
-type Mapping = Omit<CodeComponent, "name">;
+export type Mapping = Omit<CodeComponent, "name">;
 
-const FILENAME = "components.json";
+export const COMPONENTS_FILENAME = "components.json";
+export const TOKENS_FILENAME = "tokens.json";
 const WILDCARD = "/*";
 
 const parseMapping = (value: unknown): Mapping | null => {
@@ -42,7 +43,7 @@ const parseMapping = (value: unknown): Mapping | null => {
 
 /** 读取 `<workspaceDir>/.moonvy-mcp/components.json`；文件不存在时为空，内容有误时报错以便用户修正。 */
 export const readComponentMap = async (workspaceDir: string): Promise<Map<string, Mapping>> => {
-  const path = join(workspaceDataDir(workspaceDir), FILENAME);
+  const path = join(workspaceDataDir(workspaceDir), COMPONENTS_FILENAME);
   const raw = await readJsonIfExists(path);
   if (raw === undefined) return new Map();
   if (!isRecord(raw)) {
@@ -63,7 +64,10 @@ export const readComponentMap = async (workspaceDir: string): Promise<Map<string
 };
 
 /** 精确匹配优先，其次取最长的 `前缀/*`，使同一组件的多个变体只需配置一次。 */
-const findMapping = (mappings: ReadonlyMap<string, Mapping>, name: string): Mapping | undefined => {
+export const findMapping = (
+  mappings: ReadonlyMap<string, Mapping>,
+  name: string,
+): Mapping | undefined => {
   const exact = mappings.get(name);
   if (exact) return exact;
   const [best] = [...mappings.keys()]
@@ -92,4 +96,77 @@ export const resolveComponents = (
     else unmappedComponents.push(name);
   }
   return { codeComponents, unmappedComponents };
+};
+
+/** 读取 `<workspaceDir>/.moonvy-mcp/tokens.json`：设计稿的样式名或变量名 → 代码中的写法。 */
+export const readTokenMap = async (workspaceDir: string): Promise<Map<string, string>> => {
+  const path = join(workspaceDataDir(workspaceDir), TOKENS_FILENAME);
+  const raw = await readJsonIfExists(path);
+  if (raw === undefined) return new Map();
+  const entries = Object.entries(isRecord(raw) ? raw : { "": null });
+  return new Map(
+    entries.map(([name, value]) => {
+      const code = getString(value);
+      if (!code) {
+        throw new MoonvyError(
+          "DECODE_ERROR",
+          `${path} must be a JSON object of design token name to code, such as "var(--primary)".`,
+        );
+      }
+      return [name, code];
+    }),
+  );
+};
+
+/** 图层树中用到的样式名和变量名，分为已对应到代码的和尚未对应的。 */
+export const resolveTokens = (
+  tree: readonly LayerTreeNode[],
+  mappings: ReadonlyMap<string, string>,
+): { codeTokens?: Record<string, string>; unmappedTokens?: string[] } => {
+  const names = new Set<string>();
+  const visit = (node: LayerTreeNode): void => {
+    for (const name of Object.values(node.style?.styleNames ?? {})) names.add(name);
+    node.children?.forEach(visit);
+  };
+  tree.forEach(visit);
+  const mapped = [...names].flatMap((name): [string, string][] => {
+    const code = mappings.get(name);
+    return code ? [[name, code]] : [];
+  });
+  const unmapped = [...names].filter((name) => !mappings.has(name));
+  return {
+    ...(mapped.length > 0 ? { codeTokens: Object.fromEntries(mapped) } : {}),
+    ...(unmapped.length > 0 ? { unmappedTokens: unmapped } : {}),
+  };
+};
+
+/** 折叠的实例中最多列出的文字数。 */
+const MAX_TEXTS = 20;
+
+/**
+ * 不展开已有代码组件的实例，只留文字；展开内部图层会让模型重写一遍。
+ * 起点不折叠，这样仍可用 `nodeId` 查看实例内部。
+ */
+export const collapseMapped = (
+  tree: readonly LayerTreeNode[],
+  mappings: ReadonlyMap<string, Mapping>,
+): LayerTreeNode[] => {
+  const textsOf = (node: LayerTreeNode): string[] => [
+    ...(node.text ? [node.text] : []),
+    ...(node.children ?? []).flatMap(textsOf),
+  ];
+  const visit = (node: LayerTreeNode, isRoot: boolean): LayerTreeNode => {
+    const { children, ...own } = node;
+    if (!children) return node;
+    if (isRoot || !node.component || !findMapping(mappings, node.component)) {
+      return { ...own, children: children.map((child) => visit(child, false)) };
+    }
+    const texts = children.flatMap(textsOf).slice(0, MAX_TEXTS);
+    return {
+      ...own,
+      childCount: node.childCount ?? children.length,
+      ...(texts.length > 0 ? { texts } : {}),
+    };
+  };
+  return tree.map((node) => visit(node, true));
 };

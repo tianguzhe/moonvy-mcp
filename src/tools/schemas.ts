@@ -10,6 +10,12 @@ import {
   TRAVERSAL_LIMITS,
 } from "../constants";
 
+/**
+ * Claude Code 默认把较长的工具结果转存为文件；该声明让调用方提高 `maxChars` 后
+ * 结果仍直接进入上下文。其他客户端会忽略。
+ */
+export const LARGE_RESULT_META = { "anthropic/maxResultSizeChars": RESPONSE_CHARS.max };
+
 /** 月维链接，具体校验见 `parseMoonvyUrl`。 */
 export const designUrlSchema = z
   .string()
@@ -76,7 +82,7 @@ export const componentsWorkspaceSchema = z
   .min(1)
   .optional()
   .describe(
-    "Optional absolute path of the app project root. Adds codeComponents: design components mapped to existing code in <workspaceDir>/.moonvy-mcp/components.json, plus unmappedComponents.",
+    "Optional absolute path of the app project root. Adds codeComponents and codeTokens: design components and named styles mapped to existing code in <workspaceDir>/.moonvy-mcp/ (see moonvy_map_code), plus unmappedComponents and unmappedTokens. In compact output mapped components are not expanded.",
   );
 
 export const maxNodesSchema = z

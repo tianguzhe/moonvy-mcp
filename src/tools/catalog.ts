@@ -8,12 +8,14 @@ import { recordMissingImages } from "../core/missingImages";
 import { MoonvyError, toErrorMessage } from "../errors";
 import { DOWNLOAD_CONCURRENCY, mapConcurrent } from "../utils/concurrency";
 import { loadDesign, loadFolderName } from "./load";
+import { mappedComponents } from "./missing";
 import { serialize, textTool, tool } from "./response";
 import {
   designUrlSchema,
   detailSchema,
   formatSchema,
   frameIdSchema,
+  LARGE_RESULT_META,
   listingLimitSchema,
   maxApiPagesSchema,
   maxCharsSchema,
@@ -21,7 +23,7 @@ import {
   scopeNodeIdSchema,
   workspaceDirSchema,
 } from "./schemas";
-import { renderTree } from "./tree";
+import { renderDesignTree } from "./tree";
 import type { ToolContext, ToolModule } from "./types";
 
 /** 列出供模型挑选的候选。只有同名的设计稿才读取画板尺寸，其余凭名称即可区分，不必下载。 */
@@ -102,7 +104,7 @@ export const registerCatalogTools: ToolModule = (server, context) => {
     {
       title: "Get Moonvy layer tree by design name",
       description:
-        "Resolve a design by name/alias from the local catalog and return its styled layer tree. Returns not_found, or ambiguous with candidates when several designs match or the name only matches partially; call again with the exact name or ID of a candidate. Candidates sharing a name also carry folder, updatedAt, width, height and orientation; if that does not settle it, compare them with moonvy_get_screenshot or ask the user.",
+        "Resolve a design by name/alias from the local catalog and return its styled layer tree, with missingImagesError when artwork has no source. Returns not_found, or ambiguous with candidates when several designs match or the name only matches partially; call again with the exact name or ID of a candidate. Candidates sharing a name also carry folder, updatedAt, width, height and orientation; if that does not settle it, compare them with moonvy_get_screenshot or ask the user.",
       inputSchema: {
         name: z.string().min(1).describe("Design name or alias from the catalog."),
         workspaceDir: workspaceDirSchema,
@@ -117,6 +119,7 @@ export const registerCatalogTools: ToolModule = (server, context) => {
         maxChars: maxCharsSchema,
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
+      _meta: LARGE_RESULT_META,
     },
     textTool(
       async ({
@@ -145,9 +148,9 @@ export const registerCatalogTools: ToolModule = (server, context) => {
           });
         }
         if (!top.url) throw new MoonvyError("NOT_FOUND", `Catalog entry ${top.name} has no URL.`);
-        const { reader } = await loadDesign(context, top.url, platform);
-        return renderTree(
-          reader,
+        return renderDesignTree(
+          context,
+          await loadDesign(context, top.url, platform),
           { frameId, nodeId, withStyle, maxDepth, maxNodes },
           { detail, format, maxChars, workspaceDir },
           { status: "ok", design: { id: top.id, name: top.name, url: top.url } },
@@ -177,7 +180,8 @@ export const registerCatalogTools: ToolModule = (server, context) => {
     tool(async ({ url, workspaceDir, nodeIds }) => {
       const { design, reader } = await loadDesign(context, url);
       const folder = await loadFolderName(context, design);
-      return recordMissingImages(workspaceDir, design, reader, nodeIds, folder);
+      const isMapped = await mappedComponents(workspaceDir);
+      return recordMissingImages(workspaceDir, design, reader, nodeIds, folder, isMapped);
     }),
   );
 

@@ -2,6 +2,20 @@
 
 ## 未发布
 
+- **行为变更**：`moonvy_parse_url`、`moonvy_cache_stats`、`moonvy_clear_cache` 仅在 `MOONVY_DEBUG=1` 时提供
+- **返回结构变更**：`moonvy_get_screenshot` 和 `moonvy_get_design` 把长页面拆成多张图片（此前 750×6000 的页面只有 128px 宽，看不清文字），用 `fromSegment` 取其余分段；过短的尾段并入上一段
+- **行为变更**：`moonvy_compare_screenshot` 的 `maxDimension` 改为限制宽度，长页面不再缩小；新增 `contentSimilarity`（不计留白）、长页面的 `sections`、差异区域对应的 `layers`，并附左右对照图；设计稿顶部的系统状态栏不参与比较，返回 `statusBarIgnored`
+- 修复 `moonvy_get_tree`、`moonvy_get_tree_by_name`、`moonvy_get_node_style` 不提示缺图，没有源文件的图标看起来像普通色块
+- **返回结构变更**：传入 `workspaceDir` 时，已映射的组件不再展开内部图层，改为返回 `texts`；其内部的图标也不再算作缺图，图片照常上报
+- **返回结构变更**：`implementationNotes` 只返回与当前内容有关的说明；服务说明精简
+- 新增 `moonvy_map_code`：为组件和样式名查找项目中的候选，并写入 `components.json` 与 `tokens.json`；图层工具随之返回 `codeTokens` 与 `unmappedTokens`
+- 新增 `moonvy_compare_designs`：比较两个设计稿或两个图层（如普通态与选中态）；图层 ID 不同，按名称、文字和位置配对，只移动了位置的图层按位移归并；大部分图层对应不上时用 `hint` 提示可能是不同页面，或盖在页面上的弹窗
+- 新增 `moonvy_inspect_region`：按坐标或多个图层裁出一块区域，返回原图、带编号的标注图和对应的图层清单；区域过大或图层过密时用 `hint` 提示分块查看
+- 修复 `moonvy_diff_design` 把重新导出的同一张切图报成改动：SVG 每次导出内部 ID 都不同，任一格式的文件相同即视为没变
+- 读取设计稿自带的自动布局（`layout.source: "design"`、`sizing`）、组件变体（`variant`）、变量各模式取值（`tokens.variables`）和文字大小写（`textTransform`）；自动布局与实际坐标不符时仍按坐标推断
+- 新增三个提示词：`implement_design`、`review_design`、`update_design`
+- `moonvy_list_layers` 新增 `query`，按名称、文字或类型查找图层
+- `moonvy_review_designs`、`moonvy_audit_project`、`moonvy_get_folder_layers` 支持进度通知和取消
 - 修复 Sketch 来源的行高偏大：月维给出的行高含字体行间隙（Poppins 为字号的 1.5 倍，画面实际为 1.4 倍），多行文字会越往下偏得越多；改为按图层高度推算真实行距，超过 14 行或无法确定时仍返回原值
 - Sketch 中圆角为 0 的路径也标 `outlineUnverified` 并列入“待确认”：弯角标签、圆形蒙版的数据与矩形相同，此前没有提示；盖住整个画板的图层，以及裁不到任何内容的隐形蒙版除外
 - Sketch 来源的图层模糊不再写进样式，改由 `unverifiedBlur` 返回并提示对照截图：部分图层标了模糊，设计图里却是清晰的，照抄会把整张卡片糊掉

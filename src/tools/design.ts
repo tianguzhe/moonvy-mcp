@@ -2,29 +2,26 @@ import type { ImageContent } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
 import {
-  MISSING_DESIGN_RULE,
   OUTLINE_LIMITS,
+  RESPONSE_CHARS,
   SCREENSHOT_DIMENSION,
   TRAVERSAL_LIMITS,
 } from "../constants";
+import { compareDesigns } from "../core/designCompare";
 import { compactTree } from "../core/genome/compact";
 import { formatOutline } from "../core/genome/format";
 import type { GenomeReader } from "../core/genome/reader";
-import {
-  countDistinct,
-  findMissingImages,
-  missingImagesError,
-  recordMissingImages as writeMissingImages,
-} from "../core/missingImages";
-import { getScreenshot } from "../core/screenshot";
-import { toErrorMessage } from "../errors";
+import { getSegmentedScreenshot } from "../core/screenshot";
+import { MoonvyError, toErrorMessage } from "../errors";
 import type { DesignData } from "../types/moonvy";
-import type { DesignMeta, Platform } from "../types/style";
+import type { DesignMeta, FlatLayerIndex, LayerTreeNode, TraversalOptions } from "../types/style";
 import { roundTo } from "../utils/number";
 import { redactSecrets } from "../utils/redact";
 import { renderWithinBudget, takeWithinBudget, trimLists } from "./budget";
-import { loadDesign, loadFolderName } from "./load";
-import { fail, ok, textTool, tool } from "./response";
+import { assetDependencies, loadDesign } from "./load";
+import { describeMissing } from "./missing";
+import { notesFor } from "./notes";
+import { fail, imageBlock, ok, textTool, tool } from "./response";
 import {
   componentsWorkspaceSchema,
   designUrlSchema,
@@ -32,12 +29,13 @@ import {
   formatSchema,
   frameIdSchema,
   includeHiddenSchema,
+  LARGE_RESULT_META,
   maxCharsSchema,
   maxNodesSchema,
   platformSchema,
   scopeNodeIdSchema,
 } from "./schemas";
-import { renderTree } from "./tree";
+import { renderDesignTree, renderTree } from "./tree";
 import type { ToolModule } from "./types";
 
 const nodeIdSchema = z
@@ -55,62 +53,40 @@ const maxDepthSchema = z
   .default(TRAVERSAL_LIMITS.defaultMaxDepth)
   .describe(`Maximum nesting depth to return (default ${TRAVERSAL_LIMITS.defaultMaxDepth}).`);
 
-/** 仅适用于 CSS 输出的说明。 */
-const WEB_NOTES = [
-  "textStroke is a text outline missing from css because the text or the outline is a gradient: repeat the text in a ::before placed behind it with -webkit-text-stroke (double the width when outside). Use the color for a solid outline; for a gradient one, make the stroke and text transparent, clip the gradient background to text, and add padding of the outline width with an equal negative offset, or the outline is cut off at the box.",
-  "In compact output every node except the artboard is position: absolute inside its parent (left/top are parent-relative). Where layout is present, build that container with flex instead.",
-  "In compact output a node's final CSS is sharedStyles[styleRef] merged with its own css.",
-  "Show the page at the design width: in a browser, cap it at the artboard width (750px for rpx designs) and center it, so it matches the design 1:1 on a desktop screen and only shrinks on narrower ones. Never scale it with the full window width. Browsers do not support rpx: use 1rpx = min(100vw, 750px) / 750, for example html { font-size: calc(min(100vw, 750px) / 7.5) } with 100rpx = 1rem. Take comparison screenshots at that width. Mini programs use rpx as is.",
-  "Layout numbers use source px; `units` describes the CSS length conversion. Mobile artboards default to rpx, e.g. a 375px artboard maps onto 750rpx (1px = 2rpx).",
-  "borderImage carries a gradient stroke and ignores borderRadius; for rounded corners draw the ring with a masked pseudo-element instead.",
-  "stroke appears when CSS border or outline cannot reproduce the stroke. dash is the real pattern (alternating dash and gap lengths) and cap the line ending: CSS dashed uses its own pattern, so draw an SVG stroke with exactly these values. line: true means the layer is a single straight line along the longer side of its box, not an outlined box.",
-  "Percentage line heights and gradient positions are ratios and are not multiplied by the px/rpx scale.",
-] as const;
+/** 按名称、文字或类型查找图层；命中文字图层时附上文字。 */
+const searchLayers = (
+  reader: GenomeReader,
+  scope: TraversalOptions,
+  query: string,
+  maxNodes: number,
+): FlatLayerIndex => {
+  const all = { ...scope, maxNodes: TRAVERSAL_LIMITS.hardMaxNodes };
+  const texts = new Map<string, string>();
+  const collect = (node: LayerTreeNode): void => {
+    if (node.text) texts.set(node.id, node.text);
+    node.children?.forEach(collect);
+  };
+  reader
+    .buildTree({ ...all, maxDepth: TRAVERSAL_LIMITS.hardMaxDepth, withStyle: false })
+    .tree.forEach(collect);
+  const { nodes, truncated } = reader.flatten(all);
+  const wanted = query.toLowerCase();
+  const matches = nodes.flatMap((node) => {
+    const text = texts.get(node.id);
+    const isMatch = [node.name, node.type, text].some((value) =>
+      value?.toLowerCase().includes(wanted),
+    );
+    return isMatch ? [{ ...node, ...(text ? { text } : {}) }] : [];
+  });
+  return {
+    nodes: matches.slice(0, maxNodes),
+    truncated: truncated || matches.length > maxNodes,
+    maxNodes,
+  };
+};
 
-/** 仅适用于 Android / iOS 输出的说明。 */
-const NATIVE_NOTES = [
-  "frame, style and sharedStyles are already in dp (Android) or pt (iOS); use sp for Android font sizes. frame is relative to the parent layer. A node's final style is sharedStyles[styleRef] or its own style.",
-  "Where layout is present, use Row/Column, HStack/VStack or constraints instead of hard-coding frames.",
-  "Token lists such as fontSizes, radii and spacing are source px: multiply by units.scale.",
-  "Colors are #rrggbb or rgba(r, g, b, alpha 0-1). Android ARGB literals put alpha first. fills are ordered bottom to top.",
-  "Gradient from/to are unit points of the layer (0,0 top left to 1,1 bottom right), matching SwiftUI startPoint/endPoint; multiply by the size for Compose offsets. For angular gradients from is the center, and position 0 lies toward to, running clockwise. A border color can be a gradient too, in the same form.",
-  "letterSpacing is an absolute length: divide by fontSize for Android em values. iOS custom fonts need postScriptName.",
-  "borders on a text layer outline its glyphs, not its box.",
-  "singleLine text must not wrap: maxLines = 1 or lineLimit(1).",
-  "Call moonvy_export_slices with the same platform to get drawable-<density> folders or @2x/@3x files.",
-] as const;
-
-/** 随 UI 规格返回的使用说明。 */
-const COMMON_NOTES = [
-  "The artboard's height is the designed screen height, for reference only: let the page fill the real screen and scroll instead of fixing it.",
-  "codeComponents lists design components that already exist in the project: import and reuse them for layers with that component name instead of rebuilding them. For unmappedComponents, look for an existing match and suggest adding it to .moonvy-mcp/components.json.",
-  "layout is inferred from geometry. items lists children in visual order by 0-based index; a nested object is a wrapper to add yourself; children missing from items are backgrounds filling the container. gap is uniform, gaps lists each one; padding is top, right, bottom, left. A very large gap usually means space-between. A single item with justify center is a button or tag: size it with padding rather than a fixed width so other text lengths fit. No layout means layers overlap or the arrangement is unclear: check the coordinates and screenshot.",
-  "Map tokens.namedStyles and styleNames (variable is a design variable) to the project's existing theme variables when they match.",
-  "childCount is the total number of children when some were left out by maxDepth, maxNodes or because the layer is an exportable slice or a system status bar (drawn by the OS, do not build it). Request that layer with nodeId instead of raising the limits; a hasSlice layer usually only needs exporting.",
-  "tokens.fonts lists every font file the design needs, one per family and weight (postScriptName only when the design provides it). sliceOnly marks a font used only inside exported slices: skip it unless you draw that text in code. Check that the project bundles each of the others; report a missing family or weight under ERROR as a font gap instead of switching to a similar font or a nearby weight.",
-  "Prefer the returned exact values over visual guessing.",
-  "relativeX/relativeY are relative to the parent layer; `coordinateSpace` tells whether they were already local.",
-  "Spacing tokens are inferred from parent padding and positive gaps between siblings.",
-  "masksNext marks a mask: its shape and radius clip that many of the visible layers after it in the same children list, and 0 means none. Wrap those layers in a container with the mask's bounds, borderRadius and overflow hidden. Draw a mask itself only when it has a background or fills of its own.",
-  "segments carry the style of each text run and override the node's own text style; textDecoration and italic appear only on the runs that have them, lineHeight and letterSpacing only when the runs differ. paragraphSpacing is extra space between paragraphs, which are separated by line breaks in text: render each one as its own block.",
-  "An exported slice already contains the layer's fill, border, shadow and opacity: use either the image or the style, never both. sliceOpacity is the opacity inside the image: apply it only if you draw the layer in code instead. When a parent has opacity below 1, check the exported image first, because it may already include that opacity too.",
-  "Nodes with hasSlice have exportable artwork: use moonvy_export_slices for icons and illustrations, but build plain shapes in code when the style already describes them (solid or gradient fill, radius, no images). Use moonvy_download_asset for snapshots and image fills.",
-  "missingImages lists pictures (image:unknown), icons and irregular shapes whose original source is unavailable because they were not marked as slices. snapshotAvailable only means a rendered Moonvy snapshot exists for visual comparison; it does not make the original asset available. Call moonvy_record_missing_images with the project root as workspaceDir, and repeat missingImagesError with every gap at the end of your final reply, so the UI designer can supply them. Icon detection relies on layer names: if the screenshot shows artwork that is neither hasSlice nor listed, pass its layer ID in nodeIds.",
-  "transform (rotate, flipH, flipV) is the raw design value and is not applied to the style. rotate is clockwise degrees around the top left corner of the layer, not its center. Exported slices are the exception: they are already in their final orientation, including flips of the layers above, so mirror only their position and never the image.",
-  "Letter case may be wrong: an uppercase transform set in the design tool is not exported, so text can read Special Gift while the design shows SPECIAL GIFT. Check moonvy_get_screenshot for headings and buttons.",
-  "unverifiedDecoration marks a text decoration that Sketch designs often report wrongly: it may be a strikethrough (such as an old price) or not exist at all. Draw nothing unless moonvy_get_screenshot shows it.",
-  "unverifiedBlur is a layer blur radius that Sketch designs may report although the layer is sharp. Apply it only if moonvy_get_screenshot shows the layer blurred.",
-  "maskImage marks a mask painted by a picture without a source, also listed in missingImages. The clipping outline may be the picture's transparency, which is not in the data: check the screenshot. Unless the clipped layers visibly fill the mask's bounds, draw the mask as a missing placeholder instead of drawing them as full rectangles.",
-  "irregularShape marks a path whose outline is not a rectangle and is not in the data, whatever its layer name says. Its fill, border and effects are withheld on purpose; it is also listed in missingImages with kind shape. If it is a mask, the clipping outline is unknown too.",
-  "outlineUnverified (also listed in unverifiedShapes) marks a path whose outline is not in the data: it may be a plain rectangle or any other shape, such as a star. Check the screenshot before drawing it. If the screenshot shows a plain oval, use border-radius 50%, also when it is a mask. If it is any other shape, draw it as a missing placeholder and report its ID with moonvy_record_missing_images (nodeIds).",
-  "Paths have no geometry: layers without hasSlice named like Path, Shape, Combined Shape, Fill 1, Stroke 1, Oval, 路径, 形状 or 椭圆形 only carry a bounding box with fill or border. Never draw them as rectangles; treat them as missing images. A plain oval is border-radius 50%.",
-] as const;
-
-const notesFor = (platform: Platform): string[] => [
-  MISSING_DESIGN_RULE,
-  ...(platform === "web" ? WEB_NOTES : NATIVE_NOTES),
-  ...COMMON_NOTES,
-];
+/** 单个图层的缺图列表长度上限；查询的是整个画板时列表可能很长。 */
+const NODE_MISSING_CHARS = 10_000;
 
 /** 设计稿读取工具。 */
 export const registerDesignTools: ToolModule = (server, context) => {
@@ -119,26 +95,28 @@ export const registerDesignTools: ToolModule = (server, context) => {
     design: DesignData,
     reader: GenomeReader,
     { frames }: DesignMeta,
-  ): Promise<{ info: object; image?: ImageContent }> => {
+  ): Promise<{ info: object; images: ImageContent[] }> => {
     const fileId = design.ids.fileId ?? design.ids.dirId ?? "";
     try {
-      const { width, height, data, mimeType } = await getScreenshot(
+      const { width, height, images, segments } = await getSegmentedScreenshot(
         design,
         fileId,
         SCREENSHOT_DIMENSION.default,
-        {
-          reader,
-          fetchImpl: context.fetchImpl,
-          assetCache: context.assetCache,
-          assetInflight: context.assetInflight,
-        },
+        assetDependencies(context, reader),
       );
       const [frame] = frames;
       // 多个画板时预览图与坐标没有固定的换算关系。
       const scale = frames.length === 1 && frame?.width ? roundTo(width / frame.width, 4) : null;
       return {
         info: {
-          screenshot: { width, height, scale },
+          screenshot: {
+            width,
+            height,
+            scale,
+            ...(segments > 1
+              ? { segments, images: images.map(({ y, height: size }) => ({ y, height: size })) }
+              : {}),
+          },
           previewAsset: {
             available: true,
             type: "snapshot",
@@ -146,7 +124,7 @@ export const registerDesignTools: ToolModule = (server, context) => {
             downloadWith: "moonvy_download_asset",
           },
         },
-        image: { type: "image", data: data.toString("base64"), mimeType },
+        images: images.map(({ data }) => imageBlock(data)),
       };
     } catch (error) {
       return {
@@ -159,6 +137,7 @@ export const registerDesignTools: ToolModule = (server, context) => {
             downloadWith: "moonvy_download_asset",
           },
         },
+        images: [],
       };
     }
   };
@@ -168,7 +147,7 @@ export const registerDesignTools: ToolModule = (server, context) => {
     {
       title: "Get Moonvy design overview",
       description:
-        'Start here for any design URL. Returns the metadata (title, version, frame IDs and sizes), an outline of layer names, and a picture of the whole design. IDs may be shortened; every tool accepts them as they are. Outline lines are [type] "name" #id x,y WxH in source px from the artboard\'s top left; multiply by screenshot.scale to find them in the picture. previewAsset describes how to download the same rendered preview if the image block is not convenient. Pick the sections you need, then pass their IDs as nodeId to moonvy_get_ui_spec.',
+        'Start here for any design URL. Returns the metadata (title, version, frame IDs and sizes), an outline of layer names, and a picture of the whole design. IDs may be shortened; every tool accepts them as they are. Outline lines are [type] "name" #id x,y WxH in source px from the artboard\'s top left; multiply by screenshot.scale to find them in the picture. A long page comes as several pictures from top to bottom: subtract the y in screenshot.images; if segments is larger than the number of pictures, get the rest with moonvy_get_screenshot and fromSegment. previewAsset describes how to download the same rendered preview if the image block is not convenient. Pick the sections you need, then pass their IDs as nodeId to moonvy_get_ui_spec.',
       inputSchema: {
         url: designUrlSchema,
         overview: z
@@ -195,12 +174,12 @@ export const registerDesignTools: ToolModule = (server, context) => {
           ({ tree }) => redactSecrets(formatOutline(tree, reader.shortId)),
           OUTLINE_LIMITS.maxChars,
         );
-        const { info, image } = await loadPreview(design, reader, meta);
+        const { info, images } = await loadPreview(design, reader, meta);
         return {
           content: [
             ...ok({ ...meta, ...info }).content,
             { type: "text", text: `OUTLINE\n${outline}` },
-            ...(image ? [image] : []),
+            ...images,
           ],
         };
       } catch (error) {
@@ -214,20 +193,31 @@ export const registerDesignTools: ToolModule = (server, context) => {
     {
       title: "List Moonvy layers",
       description:
-        "Return a flat layer index with node IDs, names, types, depth and source bounds. Use it to find a node ID before requesting its exact style.",
+        "Return a flat layer index with node IDs, names, types, depth and source bounds. Pass query to find layers by name, text or type and get their node IDs before requesting exact styles.",
       inputSchema: {
         url: designUrlSchema,
         frameId: frameIdSchema,
         nodeId: scopeNodeIdSchema,
+        query: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            "Only return layers whose name, text or type contains this, ignoring case. Searches the whole scope; maxNodes then limits the matches.",
+          ),
         maxNodes: maxNodesSchema,
         includeHidden: includeHiddenSchema,
         maxChars: maxCharsSchema,
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
+      _meta: LARGE_RESULT_META,
     },
-    tool(async ({ url, frameId, nodeId, maxNodes, includeHidden, maxChars }) => {
+    tool(async ({ url, frameId, nodeId, query, maxNodes, includeHidden, maxChars }) => {
       const { reader } = await loadDesign(context, url);
-      const flat = reader.flatten({ frameId, nodeId, maxNodes, includeHidden });
+      const scope = { frameId, nodeId, includeHidden };
+      const flat = query
+        ? searchLayers(reader, scope, query, maxNodes)
+        : reader.flatten({ ...scope, maxNodes });
       const cut = { ...flat, truncated: true, truncatedBy: "maxChars" };
       const summaryChars = JSON.stringify({ ...cut, nodes: [] }).length;
       const { items } = takeWithinBudget(flat.nodes, maxChars - summaryChars);
@@ -245,17 +235,26 @@ export const registerDesignTools: ToolModule = (server, context) => {
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
     tool(async ({ url, nodeId, platform }) => {
-      const { reader } = await loadDesign(context, url, platform);
+      const { design, reader } = await loadDesign(context, url, platform);
       const found = reader.findNode(nodeId);
       if (!found) throw reader.nodeNotFound(nodeId);
+      const { value: missing, omitted } = trimLists(
+        await describeMissing(context, design, reader, { nodeId }),
+        NODE_MISSING_CHARS,
+      );
+      const header = {
+        ...missing,
+        ...(Object.keys(omitted).length > 0 ? { omittedItems: omitted } : {}),
+      };
       if ((platform ?? context.defaultPlatform) !== "web") {
         // 复用精简结构，保证与图层树返回的字段一致。
         const { tree, units } = compactTree(
           reader.buildTree({ nodeId, maxDepth: 0, includeHidden: true }),
         );
-        return { units, ...tree[0] };
+        return { ...header, units, ...tree[0] };
       }
       return {
+        ...header,
         id: String(found.node.id ?? found.node.nodeId ?? ""),
         name: String(found.node.name ?? ""),
         type: String(found.node.type ?? ""),
@@ -270,7 +269,7 @@ export const registerDesignTools: ToolModule = (server, context) => {
     {
       title: "Get Moonvy layer tree",
       description:
-        "Return the nested layer tree. Compact by default: exact parent-relative geometry and style per node, with repeated styles in sharedStyles (merge sharedStyles[styleRef]). Set platform for Android or iOS. Pass nodeId to read one subtree. Limit depth and node count to keep the model context compact.",
+        "Return the nested layer tree. Compact by default: exact parent-relative geometry and style per node, with repeated styles in sharedStyles (merge sharedStyles[styleRef]). Set platform for Android or iOS. Pass nodeId to read one subtree. Limit depth and node count to keep the model context compact. missingImagesError and missingImages list artwork without a source in this scope: never draw it yourself.",
       inputSchema: {
         url: designUrlSchema,
         frameId: frameIdSchema,
@@ -286,6 +285,7 @@ export const registerDesignTools: ToolModule = (server, context) => {
         workspaceDir: componentsWorkspaceSchema,
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
+      _meta: LARGE_RESULT_META,
     },
     textTool(
       async ({
@@ -302,9 +302,9 @@ export const registerDesignTools: ToolModule = (server, context) => {
         maxChars,
         workspaceDir,
       }) => {
-        const { reader } = await loadDesign(context, url, platform);
-        return renderTree(
-          reader,
+        return renderDesignTree(
+          context,
+          await loadDesign(context, url, platform),
           { frameId, nodeId, withStyle, maxDepth, maxNodes, includeHidden },
           { detail, format, maxChars, workspaceDir },
         );
@@ -365,7 +365,7 @@ export const registerDesignTools: ToolModule = (server, context) => {
           .boolean()
           .default(true)
           .describe(
-            "Include implementationNotes. They never change for a platform: pass false once you have read them in this conversation.",
+            "Include implementationNotes, limited to the ones this section needs. Pass false when you have already read them for similar sections; other sections may need further notes.",
           ),
         recordMissingImages: z
           .boolean()
@@ -375,6 +375,7 @@ export const registerDesignTools: ToolModule = (server, context) => {
           ),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+      _meta: LARGE_RESULT_META,
     },
     textTool(
       async ({
@@ -393,39 +394,13 @@ export const registerDesignTools: ToolModule = (server, context) => {
         recordMissingImages,
       }) => {
         const { design, reader } = await loadDesign(context, url, platform);
-        const found = findMissingImages(reader, { frameId, nodeId }, design);
-        const withOutputId = <T extends { nodeId: string }>({ nodeId: id, ...item }: T) => ({
-          ...item,
-          nodeId: format === "tree" ? reader.shortId(id) : id,
-        });
-        const shouldRecord = workspaceDir !== undefined && recordMissingImages;
-        const folder =
-          shouldRecord || found.images.length + found.unverified.length > 0
-            ? await loadFolderName(context, design)
-            : null;
-        const missingImagesFile = shouldRecord
-          ? await writeMissingImages(workspaceDir, design, reader, [], folder)
-          : undefined;
-        // 人工登记过的图层已确认是缺图，不能再算作待确认。
-        const reported = new Map(
-          missingImagesFile?.images
-            .filter((image) => image.kind === "reported")
-            .map((image) => [image.nodeId, image]),
+        const { missingImagesError, missingImagesFile, ...missing } = await describeMissing(
+          context,
+          design,
+          reader,
+          { frameId, nodeId },
+          { format, workspaceDir, record: recordMissingImages },
         );
-        const confirmed = found.unverified.flatMap((shape) => reported.get(shape.nodeId) ?? []);
-        const missingImages = [...found.images, ...confirmed].map(withOutputId);
-        const unverifiedShapes = found.unverified
-          .filter((shape) => !reported.has(shape.nodeId))
-          .map(withOutputId);
-        const imagesError = missingImagesError({
-          missing: missingImages.length,
-          distinct: countDistinct(missingImages),
-          unverified: unverifiedShapes.length,
-          folder,
-          name: String(design.node.name),
-          url: design.ids.cleanUrl,
-          path: missingImagesFile?.path,
-        });
         // 频次与取值列表重复，需要时由 moonvy_extract_tokens 提供。
         const {
           colorCounts: _colors,
@@ -433,40 +408,90 @@ export const registerDesignTools: ToolModule = (server, context) => {
           spacingCounts: _spacing,
           ...tokens
         } = reader.extractTokens({ frameId, nodeId });
-        const notes = includeNotes ? notesFor(platform ?? context.defaultPlatform) : [];
+        const options = { frameId, nodeId, withStyle: true, maxDepth, maxNodes, includeHidden };
+        const relevantNotes = (): string[] => {
+          const tree = reader.buildTree({ ...options, collapseSlices: detail === "compact" });
+          const content = [
+            compactTree(tree),
+            tokens,
+            missing,
+            ...(detail === "full" ? [tree] : []),
+          ];
+          return notesFor(platform ?? context.defaultPlatform, JSON.stringify(content));
+        };
+        const notes = includeNotes ? relevantNotes() : [];
         // 图层树只能裁剪自身；列表不设限会挤掉全部图层并突破 `maxChars`。
         const listBudget = Math.max((maxChars - JSON.stringify(notes).length) / 2, maxChars / 4);
         const { value: lists, omitted } = trimLists(
           {
             design: reader.extractDesignMeta(design.node),
             tokens,
-            ...(missingImages.length > 0 ? { missingImages } : {}),
-            ...(unverifiedShapes.length > 0 ? { unverifiedShapes } : {}),
+            ...missing,
           },
           listBudget,
         );
         return renderTree(
           reader,
-          { frameId, nodeId, withStyle: true, maxDepth, maxNodes, includeHidden },
+          options,
           { detail, format, maxChars, workspaceDir },
           {
             source: design.ids,
-            ...(imagesError ? { missingImagesError: imagesError } : {}),
+            ...(missingImagesError ? { missingImagesError } : {}),
             ...lists,
             ...(Object.keys(omitted).length > 0 ? { omittedItems: omitted } : {}),
-            ...(missingImagesFile
-              ? {
-                  missingImagesFile: {
-                    path: missingImagesFile.path,
-                    count: missingImagesFile.count,
-                    truncated: missingImagesFile.truncated,
-                  },
-                }
-              : {}),
+            ...(missingImagesFile ? { missingImagesFile } : {}),
             ...(includeNotes ? { implementationNotes: notes } : {}),
           },
         );
       },
     ),
+  );
+
+  server.registerTool(
+    "moonvy_compare_designs",
+    {
+      title: "Compare two Moonvy designs",
+      description:
+        "Show how two designs or two layers differ, such as the normal and selected state of one page: added and removed layers, changed layers with both values in source px, and layers that only moved, grouped by distance. Pass otherUrl for another design, or nodeId and otherNodeId for two layers of one design. from is url/nodeId, to is the other one; in changed and moved, id belongs to from and otherId to to. Layers are paired by name, text and position because their IDs differ, so confirm surprising pairs with moonvy_get_screenshot. Follow hint when it is present. To see what a designer updated in one design, use moonvy_diff_design instead.",
+      inputSchema: {
+        url: designUrlSchema,
+        nodeId: nodeIdSchema
+          .optional()
+          .describe("Layer or frame to compare; omit for the whole design."),
+        otherUrl: designUrlSchema
+          .optional()
+          .describe("Moonvy URL of the design to compare with. Defaults to url."),
+        otherNodeId: nodeIdSchema
+          .optional()
+          .describe("Layer or frame in the other design; omit for the whole design."),
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    tool(async ({ url, nodeId, otherUrl = url, otherNodeId }) => {
+      const [one, other] = await Promise.all([
+        loadDesign(context, url),
+        loadDesign(context, otherUrl),
+      ]);
+      const [id, otherId] = [
+        nodeId && one.reader.fullId(nodeId),
+        otherNodeId && other.reader.fullId(otherNodeId),
+      ];
+      if (one.design.ids.cleanUrl === other.design.ids.cleanUrl && id === otherId) {
+        throw new MoonvyError(
+          "VALIDATION",
+          "Both sides are the same. Pass otherUrl, or a different nodeId and otherNodeId.",
+        );
+      }
+      const { value, omitted } = trimLists(
+        compareDesigns(
+          { design: one.design, nodeId: id },
+          { design: other.design, nodeId: otherId },
+        ),
+        RESPONSE_CHARS.default,
+      );
+      return Object.keys(omitted).length > 0
+        ? { ...value, truncated: true, omittedItems: omitted }
+        : value;
+    }),
   );
 };

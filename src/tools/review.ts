@@ -7,7 +7,7 @@ import { createAssetCache } from "../core/assets";
 import { reviewUrl } from "../core/review";
 import { buildChecks, CHECK_RESULTS, type CheckVerdict } from "../core/reviewCheck";
 import { countKinds } from "../core/reviewPage";
-import { fail, ok } from "./response";
+import { fail, imageBlock, ok, taskControl, type ToolExtra } from "./response";
 import { designUrlSchema, outputDirSchema } from "./schemas";
 import type { ToolModule } from "./types";
 
@@ -50,15 +50,18 @@ export const registerReviewTools: ToolModule = (server, context) => {
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
-    async ({
-      url,
-      outputDir,
-      verdicts,
-    }: {
-      url: string;
-      outputDir: string;
-      verdicts?: CheckVerdict[];
-    }) => {
+    async (
+      {
+        url,
+        outputDir,
+        verdicts,
+      }: {
+        url: string;
+        outputDir: string;
+        verdicts?: CheckVerdict[];
+      },
+      extra: ToolExtra,
+    ) => {
       try {
         const directory = resolve(outputDir);
         await mkdir(directory, { recursive: true });
@@ -74,6 +77,7 @@ export const registerReviewTools: ToolModule = (server, context) => {
             fetchImpl: context.fetchImpl,
             assetCache: createAssetCache(CACHE_TTL_MS, CACHE_ENTRIES),
             assetInflight: new Map(),
+            ...taskControl(extra),
           },
           verdicts,
         );
@@ -101,14 +105,7 @@ export const registerReviewTools: ToolModule = (server, context) => {
           ...(unknownVerdicts.length > 0 ? { unknownVerdicts } : {}),
         });
         return {
-          content: [
-            ...content,
-            ...sheets.map((sheet) => ({
-              type: "image" as const,
-              data: sheet.toString("base64"),
-              mimeType: "image/jpeg",
-            })),
-          ],
+          content: [...content, ...sheets.map(imageBlock)],
         };
       } catch (error) {
         return fail(error);

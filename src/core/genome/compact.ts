@@ -1,6 +1,18 @@
 import type { JsonObject } from "../../types/moonvy";
-import type { LayerTree, LayerTreeNode, NodeStyle, TypographySegment } from "../../types/style";
-import { FLOW_TOLERANCE, inferContainerFlow, type ContainerFlow, type Flow } from "./flow";
+import type {
+  LayerTree,
+  LayerTreeNode,
+  NodeStyle,
+  Sizing,
+  TypographySegment,
+} from "../../types/style";
+import {
+  FLOW_TOLERANCE,
+  inferContainerFlow,
+  nativeFlow,
+  type ContainerFlow,
+  type Flow,
+} from "./flow";
 import { lineHeightOf, toNativeLength, toNativeStyle } from "./native";
 import { decorationToCss, isStrokedLine, lineHeightToCss } from "./style";
 import { cssLength } from "./units";
@@ -32,14 +44,18 @@ export interface CompactStroke {
   cap?: string;
 }
 
-/** 由坐标推断的行列布局，长度已换算为输出单位。 */
+/** 行列布局，长度已换算为输出单位。 */
 export interface CompactLayout {
+  /** 设计师设置的自动布局；省略时由坐标推断。 */
+  source?: "design";
   mode: Flow["mode"];
   /** 间距一致时为单值，否则用 `gaps` 逐个列出；只有一项时都省略。 */
   gap?: Length;
   gaps?: Length[];
   align?: Flow["align"];
   justify?: ContainerFlow["justify"];
+  wrap?: true;
+  crossGap?: Length;
   /** 上、右、下、左。 */
   padding?: Length[];
   /** 视觉顺序：数字为 `children` 下标，对象为需要自行添加的分组容器。 */
@@ -71,10 +87,14 @@ export interface CompactNode {
   textStroke?: string;
   /** 仅在子图层明确构成行或列时返回。 */
   layout?: CompactLayout;
+  sizing?: Sizing;
   hasSlice?: true;
   /** 切图图片已包含的图层透明度，因此不写进 `css` / `style`；只有改用代码绘制时才需要应用。 */
   sliceOpacity?: number;
   component?: string;
+  variant?: Record<string, string>;
+  /** 已有代码组件、因此不展开的实例中的文字。 */
+  texts?: string[];
   /** 原始变换；已换算进 `css` 时省略，避免重复应用。 */
   transform?: JsonObject;
   /** 图片填充占位，无法用样式表达。 */
@@ -152,10 +172,15 @@ const layoutOf = (flow: ContainerFlow | Flow, style: NodeStyle): CompactLayout =
   const even = Math.max(...gaps) - Math.min(...gaps) <= FLOW_TOLERANCE;
   const average = gaps.reduce((total, gap) => total + gap, 0) / gaps.length;
   return {
+    ...("fromDesign" in flow ? { source: "design" as const } : {}),
     mode,
     ...(gaps.length === 0 ? {} : even ? { gap: length(average) } : { gaps: gaps.map(length) }),
     ...(align ? { align } : {}),
     ...("justify" in flow && flow.justify ? { justify: flow.justify } : {}),
+    ...("wrap" in flow ? { wrap: true as const } : {}),
+    ...("crossGap" in flow && flow.crossGap !== undefined
+      ? { crossGap: length(flow.crossGap) }
+      : {}),
     ...("padding" in flow && flow.padding ? { padding: flow.padding.map(length) } : {}),
     items: items.map((item) => (typeof item === "number" ? item : layoutOf(item, style))),
   };
@@ -284,10 +309,13 @@ export const compactTree = ({ tree, ...summary }: LayerTree): CompactTree => {
     if (node.text) output.text = node.text;
     if (node.hasSlice) output.hasSlice = true;
     if (node.component) output.component = node.component;
+    if (node.variant) output.variant = node.variant;
+    if (node.texts) output.texts = node.texts;
 
     if (node.style) {
       applyStyle(output, node, node.style);
-      const flow = inferContainerFlow(node);
+      const flow = nativeFlow(node) ?? inferContainerFlow(node);
+      if (node.sizing) output.sizing = node.sizing;
       if (flow) output.layout = layoutOf(flow, node.style);
     } else {
       output.relativeX = node.relativeX;

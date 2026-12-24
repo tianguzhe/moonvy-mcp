@@ -6,15 +6,15 @@ import sharp from "sharp";
 
 import type { DesignData, ProjectNode } from "../types/moonvy";
 import type { FontUsage } from "../types/style";
-import { mapConcurrent } from "../utils/concurrency";
+import { mapConcurrent, type TaskControl } from "../utils/concurrency";
 import { asRecord, stringify } from "../utils/record";
 import { redactSecrets } from "../utils/redact";
 import type { AssetDependencies } from "./assets";
 import type { MoonvyClient } from "./client";
-import { locateInPage } from "./compare";
 import { fingerprintOf, looksSame } from "./fingerprint";
 import { getRect, relativeMetrics } from "./genome/layout";
 import type { GenomeReader } from "./genome/reader";
+import { locateInPage } from "./locate";
 import { findMissingImages } from "./missingImages";
 import { applyVerdicts, baseName, identityOf, type CheckVerdict } from "./reviewCheck";
 import { classOf, countKinds, KINDS, renderReview } from "./reviewPage";
@@ -66,7 +66,7 @@ export interface DesignReview {
 /** 下载所需的依赖；多个设计稿共用缓存时，相同的切图只下载一次。 */
 export type ReviewResources = Omit<AssetDependencies, "reader">;
 
-export interface ReviewDependencies extends ReviewResources {
+export interface ReviewDependencies extends ReviewResources, TaskControl {
   client: Pick<MoonvyClient, "parseUrl" | "listProjectNodes" | "getDesignData">;
   createReader: (genome: DesignData["genome"]) => GenomeReader;
 }
@@ -436,7 +436,7 @@ const problemsOf = (designs: readonly DesignReview[]): ReviewProblem[] => {
 export const reviewUrl = async (
   url: string,
   output: string,
-  { client, createReader, ...resources }: ReviewDependencies,
+  { client, createReader, signal, onProgress, ...resources }: ReviewDependencies,
   verdicts: readonly CheckVerdict[] = [],
 ): Promise<ReviewSummary> => {
   const { fileId } = client.parseUrl(url);
@@ -474,6 +474,7 @@ export const reviewUrl = async (
         };
       }
     },
+    { signal, onProgress },
   );
   if (errors.length === checked.length) throw errors[0];
   const { designs, unknown } = applyVerdicts(await groupSame(checked), verdicts);

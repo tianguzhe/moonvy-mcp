@@ -4,10 +4,11 @@ import { FOLDER_READ_LIMITS } from "../constants";
 import { toErrorMessage } from "../errors";
 import { takeWithinBudget } from "./budget";
 import { loadDesign } from "./load";
-import { tool } from "./response";
+import { taskControl, tool } from "./response";
 import {
   designUrlSchema,
   includeHiddenSchema,
+  LARGE_RESULT_META,
   listingLimitSchema,
   maxApiPagesSchema,
   maxCharsSchema,
@@ -70,23 +71,29 @@ export const registerFolderTools: ToolModule = (server, context) => {
         maxChars: maxCharsSchema,
       },
       annotations: { readOnlyHint: true, idempotentHint: true },
+      _meta: LARGE_RESULT_META,
     },
     tool(
-      async ({
-        url,
-        limit,
-        maxApiPages,
-        maxNodesPerFile,
-        maxTotalNodes,
-        concurrency,
-        includeHidden,
-        maxChars,
-      }) => {
+      async (
+        {
+          url,
+          limit,
+          maxApiPages,
+          maxNodesPerFile,
+          maxTotalNodes,
+          concurrency,
+          includeHidden,
+          maxChars,
+        },
+        extra,
+      ) => {
+        const { signal, onProgress } = taskControl(extra);
         const startedAt = Date.now();
         const listing = await context.client.listProjectNodes(url, { limit, maxApiPages });
         const files = listing.nodes.filter((node) => DESIGN_TYPES.has(node.type.toLowerCase()));
         const results: FolderFileResult[] = new Array(files.length);
         let cursor = 0;
+        let finished = 0;
         let remaining = maxTotalNodes;
         // 每个文件无论是否读取都会占一个条目，需先从预算中扣除，剩余部分才用于图层。
         const entryChars = files.reduce(
@@ -99,7 +106,13 @@ export const registerFolderTools: ToolModule = (server, context) => {
         let budgetExhaustedBy: "maxChars" | "maxTotalNodes" | undefined;
 
         const readNext = async (): Promise<void> => {
-          for (;;) {
+          for (let isFirst = true; ; isFirst = false) {
+            // 循环体有多处 `continue`，因此在取下一个文件时才记上一个已完成。
+            if (!isFirst) {
+              finished += 1;
+              onProgress?.(finished, files.length);
+            }
+            signal?.throwIfAborted();
             const index = cursor;
             cursor += 1;
             const file = files[index];
