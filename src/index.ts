@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 
 import { loadConfig } from "./config";
 import { SERVER_NAME, SERVER_VERSION } from "./constants";
-import { runStdioServerWithRuntime } from "./server";
+import { runStdioServer } from "./server";
 import { loadDotEnv } from "./utils/env";
 import { createLogger } from "./utils/logger";
 
@@ -56,9 +56,9 @@ const main = async (): Promise<void> => {
     );
   }
 
-  const runtime = await runStdioServerWithRuntime({ config });
+  const server = await runStdioServer({ config });
   const shutdown = async (): Promise<void> => {
-    await runtime.server.close();
+    await server.close();
     process.exit(0);
   };
   process.once("SIGINT", () => void shutdown());

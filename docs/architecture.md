@@ -21,7 +21,7 @@
 ├─────────────────────────────────────────────────────────────┤
 │ tools/            MCP 协议层                                 │
 │   schemas.ts        共享的 zod schema 与取值范围              │
-│   project.ts        parse_url、list_pages                    │
+│   project.ts        parse_url、list_pages、audit_project     │
 │   design.ts         get_design、list_layers、get_node_style  │
 │                     get_tree、extract_tokens、get_ui_spec    │
 │   assets.ts         list_slices、export_slices、             │
@@ -29,7 +29,7 @@
 │   catalog.ts       项目索引、缺图记录、diff_design          │
 │   tree.ts          图层树输出：组件映射、格式、字符预算     │
 │   budget.ts        按字符预算减少图层                       │
-│   cache.ts          clear_cache                              │
+│   cache.ts          cache_stats、clear_cache                 │
 │   response.ts       ok / fail 结果包装                       │
 ├─────────────────────────────────────────────────────────────┤
 │ core/             业务逻辑层（不依赖 MCP SDK）                │

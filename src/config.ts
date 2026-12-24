@@ -45,7 +45,7 @@ const readPlatform = (value: string | undefined): Platform => {
   return PLATFORMS.find((candidate) => candidate === platform) ?? "web";
 };
 
-/** 从环境变量读取配置。非法取值回退为默认值；缺少令牌时不报错，由需要令牌的工具调用报错。 */
+/** 只接受 https 官方域名；自定义域名需显式开启，防止被篡改的配置把令牌发往他处。 */
 const resolveApiBase = (env: Environment): string => {
   const raw = (env.MOONVY_API_BASE || DEFAULT_API_BASE).replace(/\/+$/, "");
   let url: URL;
@@ -63,6 +63,7 @@ const resolveApiBase = (env: Environment): string => {
   return raw;
 };
 
+/** 从环境变量读取配置。非法取值回退为默认值；缺少令牌时不报错，由需要令牌的工具调用报错。 */
 export const loadConfig = (env: Environment = process.env): MoonvyConfig => {
   const rpxScale = toFiniteNumber(env.MOONVY_RPX_SCALE);
   const designRatio = toFiniteNumber(env.MOONVY_DESIGN_RATIO);

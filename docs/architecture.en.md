@@ -21,7 +21,7 @@ English | [简体中文](./architecture.md)
 ├─────────────────────────────────────────────────────────────┤
 │ tools/            MCP protocol layer                         │
 │   schemas.ts        Shared zod schemas and value ranges      │
-│   project.ts        parse_url, list_pages                    │
+│   project.ts        parse_url, list_pages, audit_project     │
 │   design.ts         get_design, list_layers, get_node_style  │
 │                     get_tree, extract_tokens, get_ui_spec    │
 │   assets.ts         list_slices, export_slices,              │
@@ -29,7 +29,7 @@ English | [简体中文](./architecture.md)
 │   catalog.ts       project index, missing images, diff_design │
 │   tree.ts          tree output: components, format, budget  │
 │   budget.ts        fits layers into a character budget      │
-│   cache.ts          clear_cache                              │
+│   cache.ts          cache_stats, clear_cache                 │
 │   response.ts       ok / fail result wrappers                │
 ├─────────────────────────────────────────────────────────────┤
 │ core/             Business logic (no MCP SDK dependency)     │

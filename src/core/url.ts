@@ -63,10 +63,8 @@ export const buildMoonvyUrl = (
   parentId: string | null,
   nodeId: string,
 ): string => {
-  const path = parentId && parentId !== nodeId ? `/${parentId}/${nodeId}` : `/${nodeId}`;
   const enc = (s: string) => encodeURIComponent(s);
   const encPath =
     parentId && parentId !== nodeId ? `/${enc(parentId)}/${enc(nodeId)}` : `/${enc(nodeId)}`;
-  void path;
   return `${MOONVY_SITE_ORIGIN}/project/${enc(projectId)}${encPath}`;
 };
