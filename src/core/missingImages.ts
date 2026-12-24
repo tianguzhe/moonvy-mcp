@@ -19,8 +19,8 @@ export interface MissingImage {
   name: string;
   /** 从画板到该图层的名称路径，便于在月维中定位。 */
   path: string;
-  /** 位图、由路径组成的图标，或通过 `nodeIds` 指出的图层。 */
-  kind: "image" | "icon" | "reported";
+  /** 位图、由路径组成的图标、轮廓未知的单个形状，或通过 `nodeIds` 指出的图层。 */
+  kind: "image" | "icon" | "shape" | "reported";
   width: number;
   height: number;
   /** 原始图片源仍然不可用；该字段只在带 design 上下文的响应中返回。 */
@@ -87,7 +87,7 @@ export const findMissingImages = (
   const images: MissingImage[] = [];
   const artwork = new Map<LayerTreeNode, Artwork>();
   const isPicture = (node: LayerTreeNode): boolean =>
-    node.style?.fills.includes("image:unknown") === true;
+    node.style?.fills.includes("image:unknown") === true || node.style?.maskImage === true;
 
   const classify = (node: LayerTreeNode): Artwork => {
     const children = (node.children ?? []).map(classify);
@@ -101,7 +101,8 @@ export const findMissingImages = (
       hasPath:
         children.length > 0
           ? children.some((child) => child.hasPath)
-          : node.type === "layer" && PATH_NAME_RE.test(node.name),
+          : node.type === "layer" &&
+            (node.style?.irregularShape === true || PATH_NAME_RE.test(node.name)),
     };
     artwork.set(node, result);
     return result;
@@ -132,7 +133,7 @@ export const findMissingImages = (
       const { pure, hasPath } = artwork.get(node) ?? { pure: false, hasPath: false };
       const isArtboard = isRoot && node.children !== undefined;
       if (pure && hasPath && !isArtboard && !isIconRow(node)) {
-        add("icon");
+        add(node.style?.irregularShape ? "shape" : "icon");
         return;
       }
     }

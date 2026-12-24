@@ -14,6 +14,7 @@ import { ensureDirectory, resolveOutputDir, writeFileExclusive } from "../utils/
 import { toFiniteNumber } from "../utils/number";
 import { asRecord, childrenOf, getString, stringify } from "../utils/record";
 import { assetUrl, fetchAsset, type AssetCache } from "./assets";
+import { getRect } from "./genome/layout";
 import type { GenomeReader } from "./genome/reader";
 import type { BytesResponse, Fetch } from "./http";
 
@@ -33,6 +34,9 @@ export interface SliceInfo {
   name: string;
   frameId: string;
   frameName: string;
+  /** 图层框的尺寸（设计稿 px），切图可能与它不同。 */
+  width: number;
+  height: number;
   sources: SliceSource[];
 }
 
@@ -56,6 +60,8 @@ export interface ExportSlicesOptions {
   platform?: Platform;
 }
 
+export type LayerFit = "cropped" | "overflow" | "different";
+
 export type ExportStatus = "saved" | "skipped" | "failed";
 
 export interface ExportFileResult {
@@ -70,6 +76,14 @@ export interface ExportFileResult {
   height?: number;
   sourceVariant?: string;
   sourceRatio?: number | null;
+  /**
+   * 仅在图片与图层框尺寸不符时返回，拉伸到图层框会变形：
+   * `cropped` 比图层框小（被画板裁掉一截，或只保留了可见像素），`overflow` 含超出图层框的阴影等内容，`different` 两者都有。
+   */
+  layerFit?: LayerFit;
+  /** 图层框的尺寸，单位与 `width`、`height` 相同。 */
+  layerWidth?: number;
+  layerHeight?: number;
   /** 跳过或失败的原因。 */
   reason?: string;
 }
@@ -158,11 +172,14 @@ export const listSlices = (
   const visit = (node: GenomeNode, frame: GenomeNode): void => {
     const sources = readSliceSources(node);
     if (sources.length > 0) {
+      const { width, height } = getRect(node);
       slices.push({
         nodeId: stringify(node.id),
         name: stringify(node.name),
         frameId: stringify(frame.id),
         frameName: stringify(frame.name),
+        width,
+        height,
         sources,
       });
     }
@@ -308,6 +325,33 @@ const fetchSource = async (
   }
 };
 
+/** 允许的取整与抗锯齿误差（设计稿 px）。 */
+const FIT_TOLERANCE = 1.5;
+
+/** 比较切图与图层框的尺寸；一致或无法换算时返回空对象。 */
+const describeFit = (
+  slice: SliceInfo,
+  source: SliceSource,
+  image: SourceImage,
+  rendered: RenderedImage,
+  designRatio: number | null,
+): Pick<ExportFileResult, "layerFit" | "layerWidth" | "layerHeight"> => {
+  // SVG 直接使用设计稿 px；位图的 `ratio` 相对逻辑尺寸，需要设计稿倍率才能换算。
+  const density =
+    source.variant === "svg" ? 1 : source.ratio && designRatio ? source.ratio / designRatio : null;
+  if (density === null || slice.width <= 0 || slice.height <= 0 || image.width <= 0) return {};
+  const extra = [image.width / density - slice.width, image.height / density - slice.height];
+  const smaller = extra.some((value) => value < -FIT_TOLERANCE);
+  const larger = extra.some((value) => value > FIT_TOLERANCE);
+  if (!smaller && !larger) return {};
+  const outputDensity = (rendered.width / image.width) * density;
+  return {
+    layerFit: smaller && larger ? "different" : smaller ? "cropped" : "overflow",
+    layerWidth: Math.round(slice.width * outputDensity),
+    layerHeight: Math.round(slice.height * outputDensity),
+  };
+};
+
 /** 把源图转码为目标格式。 */
 const render = async (
   image: SourceImage,
@@ -413,6 +457,7 @@ export const exportSlices = async (
   const platform = options.platform ?? "web";
   const scales = options.scales ?? DEFAULT_SCALES[platform];
 
+  const designRatio = toFiniteNumber(asRecord(asRecord(design.genome).meta).designRatio);
   const all = listSlices(deps.reader, options.frameId);
   const wanted = options.nodeIds ? new Set(options.nodeIds) : null;
   const slices = wanted ? all.filter((slice) => wanted.has(slice.nodeId)) : all;
@@ -493,7 +538,8 @@ export const exportSlices = async (
           );
           sourceCache.set(source.hash, pending);
         }
-        const rendered = await render(await pending, source, job.format, scale);
+        const image = await pending;
+        const rendered = await render(image, source, job.format, scale);
         const path = join(folder, job.directory ?? "", entry.filename);
         await writeFileExclusive(path, rendered.data);
         files.push({
@@ -504,6 +550,7 @@ export const exportSlices = async (
           height: rendered.height,
           sourceVariant: source.variant,
           sourceRatio: source.ratio,
+          ...describeFit(slice, source, image, rendered, designRatio),
         });
       } catch (error) {
         files.push({ ...entry, status: "failed", reason: describe(error) });

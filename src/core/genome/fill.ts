@@ -83,33 +83,65 @@ export const gradientPoint = (point: unknown): Point | null => {
   return x === null || y === null ? null : { x, y };
 };
 
+/** 图层尺寸，只使用其比例。 */
+export interface FillBox {
+  width: number;
+  height: number;
+}
+
+/** 尺寸缺失或为 0 时没有可用比例，按正方形计算。 */
+const usableBox = (box: FillBox | undefined): FillBox =>
+  box && box.width > 0 && box.height > 0 ? box : { width: 1, height: 1 };
+
 /**
- * 把渐变控制点（`from`、`to`、`aspect`）换算为 CSS 渐变的角度与位置；
- * 数据不完整时返回 null，改用 `angle` 字段。
+ * 换算出与 `from` 连线垂直于等色线的终点，仍为单位坐标；数据不完整时返回 null。
+ *
+ * Handles live in the unit square, and equal-color lines run parallel to from-aspect. Once
+ * stretched to a non-square layer, from-to is no longer perpendicular to them, while CSS,
+ * SwiftUI and Compose all require it. Angles must therefore be measured in real lengths.
  */
-const linearGradientGeometry = (gradient: JsonObject): GradientGeometry | null => {
-  if (gradient.onlyAngle) return null;
+export const gradientEndPoint = (
+  gradient: { from?: unknown; to?: unknown; aspect?: unknown },
+  box?: FillBox,
+): Point | null => {
+  const { width, height } = usableBox(box);
   const from = gradientPoint(gradient.from);
   const to = gradientPoint(gradient.to);
   const aspect = gradientPoint(gradient.aspect);
   if (!from || !to || !aspect) return null;
 
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  const distance = Math.hypot(dx, dy);
-  const cross = dx * (aspect.y - from.y) - dy * (aspect.x - from.x);
-  if (distance < 1e-10 || Math.abs(cross) < 1e-10) return null;
+  const line = { x: (aspect.x - from.x) * width, y: (aspect.y - from.y) * height };
+  const span = { x: (to.x - from.x) * width, y: (to.y - from.y) * height };
+  if (Math.abs(span.x * line.y - span.y * line.x) < 1e-10) return null;
+  const along = (span.x * line.x + span.y * line.y) / (line.x ** 2 + line.y ** 2);
+  return {
+    x: from.x + (span.x - along * line.x) / width,
+    y: from.y + (span.y - along * line.y) / height,
+  };
+};
 
-  let angle = (Math.atan2(from.y - aspect.y, from.x - aspect.x) * 180) / Math.PI;
-  if (cross > 0) angle -= 180;
-  angle = (angle + 360) % 360;
+/** 把渐变控制点换算为 CSS 渐变的角度与位置；数据不完整时返回 null，改用 `angle` 字段。 */
+const linearGradientGeometry = (
+  gradient: JsonObject,
+  layerBox?: FillBox,
+): GradientGeometry | null => {
+  if (gradient.onlyAngle) return null;
+  const box = usableBox(layerBox);
+  const from = gradientPoint(gradient.from);
+  const end = gradientEndPoint(gradient, box);
+  if (!from || !end) return null;
 
-  const radians = (angle * Math.PI) / 180;
-  const direction = { x: Math.sin(radians), y: -Math.cos(radians) };
-  const length = Math.abs(direction.x) + Math.abs(direction.y);
-  const start = { x: 0.5 - (direction.x * length) / 2, y: 0.5 - (direction.y * length) / 2 };
-  const offset = ((from.x - start.x) * direction.x + (from.y - start.y) * direction.y) / length;
-  return { angle: roundTo(angle, 2) ?? 0, offset, scale: distance / length };
+  const span = { x: (end.x - from.x) * box.width, y: (end.y - from.y) * box.height };
+  const distance = Math.hypot(span.x, span.y);
+  const direction = { x: span.x / distance, y: span.y / distance };
+  const angle = ((Math.atan2(span.x, -span.y) * 180) / Math.PI + 360) % 360;
+  // CSS 渐变线穿过图层中心，长度恰好让 0% 和 100% 落在对角。
+  const length = Math.abs(direction.x) * box.width + Math.abs(direction.y) * box.height;
+  const offset =
+    ((from.x - 0.5) * box.width * direction.x + (from.y - 0.5) * box.height * direction.y) /
+      length +
+    0.5;
+  return { angle: (roundTo(angle, 2) ?? 0) % 360, offset, scale: distance / length };
 };
 
 /** 格式化单个渐变色标。 */
@@ -148,8 +180,11 @@ const isUntypedImage = (fill: JsonObject): boolean =>
   Object.keys(fill).length > 0 &&
   Object.keys(fill).every((key) => key === "opacity" || key === "visible");
 
-/** 单个填充的 CSS 值，不可见或无法识别时返回 null。 */
-export const fillToCss = (fill: unknown, byteChannels = false): string | null => {
+/**
+ * 单个填充的 CSS 值，不可见或无法识别时返回 null。
+ * `box` 为图层尺寸，斜向渐变的角度取决于宽高比；省略时按正方形计算。
+ */
+export const fillToCss = (fill: unknown, byteChannels = false, box?: FillBox): string | null => {
   if (!isRecord(fill) || fill.visible === false) return null;
 
   const opacity = fill.opacity ?? 1;
@@ -162,7 +197,7 @@ export const fillToCss = (fill: unknown, byteChannels = false): string | null =>
     const isConic = /angular|conic|sweep/.test(kind);
     const prefix = isRadial ? "radial-gradient" : isConic ? "conic-gradient" : "linear-gradient";
     const angle = toFiniteNumber(gradient.angle ?? gradient.degree ?? fill.angle ?? fill.degree);
-    const geometry = isRadial || isConic ? null : linearGradientGeometry(gradient);
+    const geometry = isRadial || isConic ? null : linearGradientGeometry(gradient, box);
 
     let head = "";
     if (isConic) {
@@ -220,7 +255,11 @@ export const fillToCss = (fill: unknown, byteChannels = false): string | null =>
 };
 
 /** 填充的结构化描述。 */
-export const normalizeFillDetail = (fill: unknown, byteChannels = false): FillStyle => {
+export const normalizeFillDetail = (
+  fill: unknown,
+  byteChannels = false,
+  box?: FillBox,
+): FillStyle => {
   const record = asRecord(fill);
   const gradient = asRecord(record.gradient ?? record);
   const stops = gradient.stops ?? gradient.gradientStops ?? gradient.colors;
@@ -229,7 +268,7 @@ export const normalizeFillDetail = (fill: unknown, byteChannels = false): FillSt
     return {
       type: stringify(gradient.type ?? record.type, "gradient"),
       opacity: roundTo(record.opacity ?? 1) ?? 1,
-      css: fillToCss(fill, byteChannels),
+      css: fillToCss(fill, byteChannels, box),
       gradient: {
         type: stringify(gradient.type ?? record.gradientType, "linear"),
         stops: stops.map((stop) => {
@@ -254,7 +293,7 @@ export const normalizeFillDetail = (fill: unknown, byteChannels = false): FillSt
     return {
       type: "image",
       opacity: roundTo(record.opacity ?? 1) ?? 1,
-      css: fillToCss(fill, byteChannels),
+      css: fillToCss(fill, byteChannels, box),
       imageHash: stringify(record.imageHash ?? record.hash ?? record.id, "") || null,
     };
   }
@@ -262,6 +301,6 @@ export const normalizeFillDetail = (fill: unknown, byteChannels = false): FillSt
   return {
     type: stringify(record.type, "color"),
     opacity: roundTo(record.opacity ?? 1) ?? 1,
-    css: fillToCss(fill, byteChannels),
+    css: fillToCss(fill, byteChannels, box),
   };
 };

@@ -102,6 +102,10 @@ export interface BorderStyle {
   cssUnit: CssUnit;
   position: string | null;
   style: string | null;
+  /** 虚线的线段与间隔长度（源 px），交替排列；实线省略。 */
+  dash?: number[];
+  /** 线端形状，如 `round`；平头时省略。 */
+  cap?: string;
   /** 简写，如 `1px solid #1677ff`；渐变和图片描边无法用简写表达，为 null。 */
   css: string | null;
 }
@@ -155,6 +159,10 @@ export interface TypographySegment {
   fontSize: number | null;
   fontWeight: string | number | null;
   color: string | null;
+  /** 行高与字距仅在各段不一致时返回，否则以整段文字的为准。 */
+  lineHeight?: number | null;
+  lineHeightUnit?: string | null;
+  letterSpacing?: number | null;
   /** 仅在各段装饰不一致时，写在带装饰的片段上。 */
   textDecoration?: string;
   italic?: true;
@@ -184,6 +192,10 @@ export interface NodeStyle {
   clipContent: boolean | null;
   /** 该图层是蒙版，裁剪同一父图层中其后的若干个可见图层；0 表示没有可裁剪的图层。 */
   masksNext?: number;
+  /** 该蒙版由没有源文件的位图充当，裁剪轮廓可能在图片里。 */
+  maskImage?: true;
+  /** 轮廓不是矩形且设计数据没有给出，外观不返回，需要 UI 标切图。 */
+  irregularShape?: true;
   /** 可直接使用的 CSS 声明。 */
   css: Record<string, string>;
 }

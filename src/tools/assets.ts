@@ -77,7 +77,7 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
     {
       title: "Batch export Moonvy slices",
       description:
-        "Export marked slices as PNG, JPEG, WebP, AVIF, JPEG XL, SVG and single-page PDF at the requested scales. Returns per-file paths, dimensions and status. Existing files are never overwritten; colliding names get a numeric suffix.",
+        "Export marked slices as PNG, JPEG, WebP, AVIF, JPEG XL, SVG and single-page PDF at the requested scales. Returns per-file paths, dimensions and status. layerFit appears when the image does not match the layer box (layerWidth x layerHeight, in the same pixels): never stretch it to the box. cropped is smaller, because the artboard edge cut it or only visible pixels were kept; overflow includes shadows outside the box. The offset is not in the data: find it in moonvy_get_screenshot, and report content cut off by the artboard as missing. Existing files are never overwritten; colliding names get a numeric suffix.",
       inputSchema: {
         url: designUrlSchema,
         frameId: frameIdSchema,

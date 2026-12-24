@@ -35,6 +35,8 @@ const cssOf = (node: GenomeNode, siblings: GenomeNode[] = []) =>
 describe("clipping and blending", () => {
   it("clips overflowing children", () => {
     expect(cssOf({ id: "a", clipContent: true }).overflow).toBe("hidden");
+    // The field real Moonvy exports use.
+    expect(cssOf({ id: "a", blend: { isClip: true } }).overflow).toBe("hidden");
     expect(cssOf({ id: "a", clipContent: false })).not.toHaveProperty("overflow");
   });
 

@@ -163,6 +163,51 @@ describe("exportSlices", () => {
     expect(() => listSlices(reader(), "missing")).toThrowError(/Frame missing was not found/);
   });
 
+  it("reports slices whose image does not match the layer box", async () => {
+    const slice = (id: string, w: number, h: number) => ({
+      id,
+      name: id,
+      rect: { x: 0, y: 0, w, h },
+      slices: { base: { id: "wide", ratio: 2 } },
+    });
+    // 图片为 20×10；2x 稿里 ratio 2 的 1 像素就是设计稿的 1px。
+    const mismatched: DesignData = {
+      ...design,
+      node: { meta: { assets: { wide: await pngDataUrl(20, 10) } } },
+      genome: {
+        meta: { designRatio: 2 },
+        pages: [
+          {
+            id: "p",
+            name: "Board",
+            children: [
+              slice("exact", 20, 10),
+              slice("cropped", 40, 10),
+              slice("overflow", 14, 6),
+              slice("different", 40, 5),
+            ],
+          },
+        ],
+      },
+    };
+    const { files } = await exportSlices(
+      mismatched,
+      { outputDir: join(outputDir, "fit") },
+      { reader: createGenomeReader(mismatched.genome, DEFAULT_UNIT_CONFIG) },
+    );
+    const byId = new Map(files.map((file) => [file.nodeId, file]));
+    expect(byId.get("exact")).not.toHaveProperty("layerFit");
+    expect(byId.get("cropped")).toMatchObject({
+      width: 10,
+      height: 5,
+      layerFit: "cropped",
+      layerWidth: 20,
+      layerHeight: 5,
+    });
+    expect(byId.get("overflow")).toMatchObject({ layerFit: "overflow", layerWidth: 7 });
+    expect(byId.get("different")).toMatchObject({ layerFit: "different" });
+  });
+
   it("exports the format/scale cross product and never overwrites existing files", async () => {
     const options = {
       outputDir,

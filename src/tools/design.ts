@@ -1,7 +1,12 @@
 import type { ImageContent } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
-import { OUTLINE_LIMITS, SCREENSHOT_DIMENSION, TRAVERSAL_LIMITS } from "../constants";
+import {
+  MISSING_DESIGN_RULE,
+  OUTLINE_LIMITS,
+  SCREENSHOT_DIMENSION,
+  TRAVERSAL_LIMITS,
+} from "../constants";
 import { compactTree } from "../core/genome/compact";
 import { formatOutline } from "../core/genome/format";
 import type { GenomeReader } from "../core/genome/reader";
@@ -82,17 +87,21 @@ const COMMON_NOTES = [
   "relativeX/relativeY are relative to the parent layer; `coordinateSpace` tells whether they were already local.",
   "Spacing tokens are inferred from parent padding and positive gaps between siblings.",
   "masksNext marks a mask: its shape and radius clip that many of the visible layers after it in the same children list, and 0 means none. Wrap those layers in a container with the mask's bounds, borderRadius and overflow hidden. Draw a mask itself only when it has a background or fills of its own.",
-  "segments carry the style of each text run and override the node's own text style; textDecoration and italic appear only on the runs that have them. paragraphSpacing is extra space between paragraphs, which are separated by line breaks in text: render each one as its own block.",
+  "segments carry the style of each text run and override the node's own text style; textDecoration and italic appear only on the runs that have them, lineHeight and letterSpacing only when the runs differ. paragraphSpacing is extra space between paragraphs, which are separated by line breaks in text: render each one as its own block.",
   "An exported slice already contains the layer's fill, border, shadow and opacity: use either the image or the style, never both. When a parent has opacity below 1, check the exported image first, because it may already include that opacity too.",
   "Nodes with hasSlice have exportable artwork: use moonvy_export_slices for icons and illustrations, but build plain shapes in code when the style already describes them (solid or gradient fill, radius, no images). Use moonvy_download_asset for snapshots and image fills.",
-  "missingImages lists pictures (image:unknown) and icons whose original source is unavailable because they were not marked as slices. Never make a lookalike or turn a screenshot into a replacement asset: no CSS drawing, hand-written SVG, emoji, icon library, generated image or copied screenshot. snapshotAvailable only means a rendered Moonvy snapshot exists for visual comparison; it does not make the original asset available. Leave an empty box of the same size in the implementation, call moonvy_record_missing_images with the project root as workspaceDir, and list the gaps so the UI designer can supply them. Icon detection relies on layer names: if the screenshot shows artwork that is neither hasSlice nor listed, pass its layer ID in nodeIds.",
-  "transform (rotate, flipH, flipV) is the raw design value and is not applied to the style. rotate is clockwise degrees around the top left corner of the layer, not its center.",
+  "missingImages lists pictures (image:unknown), icons and irregular shapes whose original source is unavailable because they were not marked as slices. snapshotAvailable only means a rendered Moonvy snapshot exists for visual comparison; it does not make the original asset available. Call moonvy_record_missing_images with the project root as workspaceDir, and list the gaps so the UI designer can supply them. Icon detection relies on layer names: if the screenshot shows artwork that is neither hasSlice nor listed, pass its layer ID in nodeIds.",
+  "transform (rotate, flipH, flipV) is the raw design value and is not applied to the style. rotate is clockwise degrees around the top left corner of the layer, not its center. Exported slices are the exception: they are already in their final orientation, including flips of the layers above, so mirror only their position and never the image.",
   "Letter case may be wrong: an uppercase transform set in the design tool is not exported, so text can read Special Gift while the design shows SPECIAL GIFT. Check moonvy_get_screenshot for headings and buttons.",
   "unverifiedDecoration marks a text decoration that Sketch designs often report wrongly: it may be a strikethrough (such as an old price) or not exist at all. Draw nothing unless moonvy_get_screenshot shows it.",
+  "maskImage marks a mask painted by a picture without a source, also listed in missingImages. The clipping outline may be the picture's transparency, which is not in the data: check the screenshot. Unless the clipped layers visibly fill the mask's bounds, leave them out as a gap instead of drawing them as full rectangles.",
+  "irregularShape marks a path whose outline is not a rectangle and is not in the data, whatever its layer name says. Its fill, border and effects are withheld on purpose; it is also listed in missingImages with kind shape. If it is a mask, the clipping outline is unknown too.",
+  "stroke appears when CSS border or outline cannot reproduce the stroke. dash is the real pattern (alternating dash and gap lengths) and cap the line ending: CSS dashed uses its own pattern, so draw an SVG stroke with exactly these values. line: true means the layer is a single straight line along the longer side of its box, not an outlined box.",
   "Paths have no geometry: layers without hasSlice named like Path, Shape, Combined Shape, Oval, 路径, 形状 or 椭圆形 only carry a bounding box with fill or border. Never draw them as rectangles; treat them as missing images. A plain oval is border-radius 50%.",
 ] as const;
 
 const notesFor = (platform: Platform): string[] => [
+  MISSING_DESIGN_RULE,
   ...(platform === "web" ? WEB_NOTES : NATIVE_NOTES),
   ...COMMON_NOTES,
 ];

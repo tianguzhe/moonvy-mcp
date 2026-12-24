@@ -87,3 +87,7 @@ export const FOLDER_READ_LIMITS = {
 
 /** Windows 保留文件名。 */
 export const RESERVED_FILENAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+
+/** 铁律：设计缺失或异常时必须暴露，不得自行补画。服务说明和 UI 规格共用，且都排在最前。 */
+export const MISSING_DESIGN_RULE =
+  "IRON RULE: never invent what the design does not provide. When anything is missing, abnormal or ambiguous (picture, icon, irregular shape, gradient, texture, stroke, font, text or value), do not replace it with something similar: no CSS drawing, hand-written SVG, emoji, icon library, generated image, cropped screenshot, substitute font or guessed value. Leave missing artwork as an empty box of the same size, leave unknown values unset, and report every gap to the user with its layer ID, name and reason. An honest gap is always better than a convincing fake; only the user can approve an exception.";

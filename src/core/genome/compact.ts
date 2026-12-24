@@ -1,8 +1,8 @@
 import type { JsonObject } from "../../types/moonvy";
-import type { LayerTree, LayerTreeNode, NodeStyle } from "../../types/style";
+import type { LayerTree, LayerTreeNode, NodeStyle, TypographySegment } from "../../types/style";
 import { FLOW_TOLERANCE, inferContainerFlow, type ContainerFlow, type Flow } from "./flow";
-import { toNativeLength, toNativeStyle } from "./native";
-import { decorationToCss } from "./style";
+import { lineHeightOf, toNativeLength, toNativeStyle } from "./native";
+import { decorationToCss, isStrokedLine, lineHeightToCss } from "./style";
 import { cssLength } from "./units";
 
 /** 富文本片段，字号已换算为输出单位。 */
@@ -12,11 +12,25 @@ export interface CompactSegment {
   fontSize: string | number | null;
   fontWeight: string | number | null;
   color: string | null;
+  /** 仅在各段不一致时返回。 */
+  lineHeight?: Length;
+  letterSpacing?: Length;
   textDecoration?: string;
   italic?: true;
 }
 
 type Length = string | number;
+
+/** CSS 的 `border` / `outline` 无法还原的描边：虚线，或本身就是一条线的图层。 */
+export interface CompactStroke {
+  color: string | null;
+  width: Length;
+  position: string | null;
+  /** 图层是一条直线，而不是带描边的方框。 */
+  line?: true;
+  dash?: Length[];
+  cap?: string;
+}
 
 /** 由坐标推断的行列布局，长度已换算为输出单位。 */
 export interface CompactLayout {
@@ -67,6 +81,12 @@ export interface CompactNode {
   paragraphSpacing?: Length;
   /** 蒙版：裁剪其后若干个可见的同级图层。 */
   masksNext?: number;
+  /** 蒙版是没有源文件的位图，裁剪轮廓可能在图片里。 */
+  maskImage?: true;
+  /** 轮廓未知的路径，外观不返回，需要 UI 标切图。 */
+  irregularShape?: true;
+  /** 仅 web；原生平台见 `style.borders`。 */
+  stroke?: CompactStroke;
   relativeX?: number;
   relativeY?: number;
   width?: number;
@@ -133,16 +153,49 @@ const layoutOf = (flow: ContainerFlow | Flow, style: NodeStyle): CompactLayout =
   };
 };
 
+const strokeOf = (style: NodeStyle): CompactStroke | null => {
+  const [border] = style.borders;
+  if (!border?.width || isNative(style) || style.typography) return null;
+  const line = isStrokedLine(style, border);
+  if (!line && !border.dash) return null;
+  return {
+    color: border.color,
+    width: outputLength(border.width, style),
+    position: border.position,
+    ...(line ? { line: true as const } : {}),
+    ...(border.dash ? { dash: border.dash.map((value) => outputLength(value, style)) } : {}),
+    ...(border.cap ? { cap: border.cap } : {}),
+  };
+};
+
+const segmentLineHeight = (segment: TypographySegment, style: NodeStyle): Length | null => {
+  const { lineHeight = null, lineHeightUnit = null, fontSize } = segment;
+  const text = { lineHeight, lineHeightUnit, fontSize };
+  return isNative(style)
+    ? toNativeLength(lineHeightOf(text), style.units.scale)
+    : (lineHeightToCss(text, style.units) ?? null);
+};
+
 const segmentsOf = (style: NodeStyle): CompactSegment[] =>
-  (style.typography?.segments ?? []).map((segment) => ({
-    ...segment,
-    fontSize: isNative(style)
-      ? toNativeLength(segment.fontSize, style.units.scale)
-      : cssLength(segment.fontSize, style.units),
-    ...(segment.textDecoration && !isNative(style)
-      ? { textDecoration: decorationToCss(segment.textDecoration) }
-      : {}),
-  }));
+  (style.typography?.segments ?? []).map((segment) => {
+    const { lineHeight: _, lineHeightUnit, letterSpacing, textDecoration, ...rest } = segment;
+    const lineHeight = segmentLineHeight(segment, style);
+    return {
+      ...rest,
+      fontSize: isNative(style)
+        ? toNativeLength(segment.fontSize, style.units.scale)
+        : cssLength(segment.fontSize, style.units),
+      ...(lineHeightUnit !== undefined && lineHeight !== null ? { lineHeight } : {}),
+      ...(typeof letterSpacing === "number"
+        ? { letterSpacing: outputLength(letterSpacing, style) }
+        : {}),
+      ...(textDecoration
+        ? {
+            textDecoration: isNative(style) ? textDecoration : decorationToCss(textDecoration),
+          }
+        : {}),
+    };
+  });
 
 /** 把完整图层树压缩为适合模型阅读的形式，并提取重复样式。 */
 export const compactTree = ({ tree, ...summary }: LayerTree): CompactTree => {
@@ -200,6 +253,10 @@ export const compactTree = ({ tree, ...summary }: LayerTree): CompactTree => {
     const { paragraphSpacing } = style.typography ?? {};
     if (paragraphSpacing) output.paragraphSpacing = outputLength(paragraphSpacing, style);
     if (style.masksNext !== undefined) output.masksNext = style.masksNext;
+    if (style.maskImage) output.maskImage = true;
+    if (style.irregularShape) output.irregularShape = true;
+    const dashedOrLine = strokeOf(style);
+    if (dashedOrLine) output.stroke = dashedOrLine;
   };
 
   const convert = (node: LayerTreeNode): CompactNode => {

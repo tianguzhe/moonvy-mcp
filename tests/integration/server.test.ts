@@ -7,7 +7,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { loadConfig } from "../../src/config";
-import { SERVER_NAME, SERVER_VERSION } from "../../src/constants";
+import { MISSING_DESIGN_RULE, SERVER_NAME, SERVER_VERSION } from "../../src/constants";
 import { createMcpServer } from "../../src/server";
 import type { Genome, JsonObject } from "../../src/types/moonvy";
 import { nativeGenome, sampleGenome, sketchGenome, SKETCH_IDS } from "../fixtures/genome";
@@ -199,6 +199,9 @@ describe("MCP server", () => {
     expect(spec.tokens.colors).toContain("#1677ff");
     expect(spec.tree).toHaveLength(1);
     expect(spec.implementationNotes.length).toBeGreaterThan(0);
+    // 铁律必须排在最前，并同时出现在服务说明里，不读 UI 规格的客户端也能看到。
+    expect(spec.implementationNotes[0]).toBe(MISSING_DESIGN_RULE);
+    expect(client.getInstructions()?.startsWith(MISSING_DESIGN_RULE)).toBe(true);
     await client.close();
   });
 

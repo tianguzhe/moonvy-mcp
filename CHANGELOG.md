@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- 修复 Figma 来源的容器裁剪从未输出：改为读取月维实际使用的 `blend.isClip`，web 返回 `overflow: hidden`，Android / iOS 返回 `clip`
+- 修复 Figma 来源的图层模糊和背景模糊在 web 上偏大一倍：CSS `blur()` 取半径的一半；Android / iOS 与 `effects` 仍返回设计稿原值
+- 由无源文件的位图充当的蒙版标 `maskImage` 并列入缺图清单，避免被裁剪的图标画成方块
+- 修复非正方形图层上斜向线性渐变的角度和色标位置：换算时计入图层宽高比，Android / iOS 的 `to` 同步修正
+- `moonvy_export_slices` 在图片与图层框尺寸不符时返回 `layerFit` 与图层框尺寸，避免被拉伸变形；`moonvy_list_slices` 新增图层框 `width`、`height`
+- 修复连续空格被 `nowrap` 合并，改为 `pre` / `pre-wrap`；各段文字行高、字距不同时在 `segments` 中返回
+- 说明切图已是最终朝向，位于翻转的编组中时不要再次翻转
+- 新增铁律：设计缺失或异常时必须如实暴露、不得用相似做法补画，排在服务说明和 `implementationNotes` 最前
+- 修复异形路径被当成普通矩形返回：改标 `irregularShape`，不再返回外观，并以 `kind: "shape"` 自动列入缺图清单
+- 修复虚线的线段长度和线端丢失、细线被描成方框：web 用 `stroke` 返回，Android / iOS 写在 `borders` 的 `dash`、`cap`
 - 修复蒙版被当成普通色块：只用于裁剪的蒙版不再返回填充、描边和效果，并用 `masksNext` 标明裁剪其后的几个图层；Sketch 中自身可见的蒙版照常返回外观
 - 修复多段文字只有部分带下划线或删除线时装饰丢失或误用于全文，改为标在 `segments` 上；新增 `paragraphSpacing` 段落间距
 - 修复删除线在 web 输出为无效的 `strikethrough`，改为 `line-through`

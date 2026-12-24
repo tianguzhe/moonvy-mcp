@@ -101,7 +101,10 @@ export const decorationToCss = (decoration: string): string =>
   decoration === "strikethrough" ? "line-through" : decoration;
 
 /** 行高转为 CSS；百分比行高是比例，不参与 px/rpx 换算。 */
-const lineHeightToCss = (text: TypographyStyle, units: DesignUnits): string | undefined => {
+export const lineHeightToCss = (
+  text: Pick<TypographyStyle, "lineHeight" | "lineHeightUnit">,
+  units: DesignUnits,
+): string | undefined => {
   if (text.lineHeightUnit === "auto") return "normal";
   if (text.lineHeight === null) return undefined;
   if (text.lineHeightUnit === "%") return `${text.lineHeight}%`;
@@ -203,6 +206,9 @@ const isSingleLine = (node: GenomeNode, text: string | null, heights: (number | 
 const topVisibleFill = (fills: readonly unknown[]): unknown =>
   fills.findLast((fill) => isRecord(fill) && fill.visible !== false);
 
+const readLetterSpacing = (segment: GenomeNode): number | null =>
+  roundTo(asRecord(segment.letterSpacing).value ?? segment.letterSpacing);
+
 /** 从首个文本段提取排版信息。 */
 const extractTypography = (
   node: GenomeNode,
@@ -234,6 +240,16 @@ const extractTypography = (
   );
   // CSS 装饰会作用于整个元素且子元素无法取消，因此各段不一致时只标在片段上。
   const mixedDecoration = decorationVerified && new Set(decorations).size > 1;
+  const box = getRect(node);
+  const metrics = records(textbox.segments).map((item) => {
+    const { value, unit } = normalizeLineHeight(item.lineHeight);
+    return {
+      lineHeight: value,
+      lineHeightUnit: unit,
+      letterSpacing: readLetterSpacing(item),
+    };
+  });
+  const mixedMetrics = new Set(metrics.map((item) => JSON.stringify(item))).size > 1;
   const segments = asArray(textbox.segments).map((raw, index) => {
     const seg = asRecord(raw);
     const decoration = mixedDecoration ? decorations[index] : undefined;
@@ -244,14 +260,15 @@ const extractTypography = (
       fontFamily: readFontFamily(seg),
       fontSize: roundTo(seg.fontSize),
       fontWeight: readFontWeight(seg),
-      color: fillToCss(segFill, byteChannels),
+      color: fillToCss(segFill, byteChannels, box),
+      ...(mixedMetrics ? metrics[index] : {}),
       ...(decoration && decoration !== "none" ? { textDecoration: decoration } : {}),
       ...(isItalic(seg) ? { italic: true as const } : {}),
     };
   });
   const paragraphSpacing = roundTo(textbox.spacing) ?? 0;
   const topFill = topVisibleFill(fills);
-  const gradient = topFill ? normalizeFillDetail(topFill, byteChannels).gradient : undefined;
+  const gradient = topFill ? normalizeFillDetail(topFill, byteChannels, box).gradient : undefined;
   const pixelHeights = [source, ...records(textbox.segments)].map((item) => {
     const { value, unit } = normalizeLineHeight(item.lineHeight);
     return unit === "px" || unit === null ? value : null;
@@ -265,14 +282,14 @@ const extractTypography = (
     fontWeight: readFontWeight(source),
     lineHeight: lineHeight.value,
     lineHeightUnit: lineHeight.unit,
-    letterSpacing: roundTo(asRecord(source.letterSpacing).value ?? source.letterSpacing),
+    letterSpacing: readLetterSpacing(source),
     textAlign: getString(source.textAlign) ?? getString(textbox.align),
     textDecoration: mixedDecoration ? null : getString(source.textDecoration),
     // Sketch 来源的下划线常与画面不符：可能是删除线，也可能根本没有。
     decorationVerified,
     postScriptName: getString(fontName.postscriptName),
     singleLine: isSingleLine(node, text, pixelHeights),
-    color: fillToCss(topFill, byteChannels),
+    color: fillToCss(topFill, byteChannels, box),
     ...(gradient ? { gradient } : {}),
     ...(isItalic(source) && segments.every((item) => item.italic) ? { italic: true as const } : {}),
     ...(paragraphSpacing > 0 && text?.trim().includes("\n") ? { paragraphSpacing } : {}),
@@ -293,11 +310,13 @@ const extractBorders = (
     const strokeFill =
       records(stroke.fills).find((fill) => fill.visible !== false) ?? stroke.fill ?? stroke;
     const width = roundTo(stroke.w ?? stroke.width ?? node.strokeWidth ?? node.borderWidth);
-    const color = fillToCss(strokeFill, byteChannels);
+    const color = fillToCss(strokeFill, byteChannels, getRect(node));
     const borderStyle = getString(
       stroke.style ?? (asArray(stroke.dash).length > 0 ? "dashed" : "solid"),
     );
     const cssWidth = cssNumber(width, units);
+    const dash = asArray(stroke.dash).flatMap((value) => roundTo(value) ?? []);
+    const cap = getString(stroke.cap);
     return [
       {
         color,
@@ -308,6 +327,8 @@ const extractBorders = (
         position:
           getString(stroke.align) ?? getString(stroke.position) ?? getString(node.strokeAlign),
         style: borderStyle,
+        ...(dash.length > 0 ? { dash } : {}),
+        ...(cap && cap !== "none" ? { cap } : {}),
         // 简写只接受纯色；渐变和图片写进去会让整条声明失效。
         css:
           cssWidth !== null && color && borderStyle && !isGradient(color) && !isImage(color)
@@ -332,6 +353,7 @@ const extractEffects = (
   node: GenomeNode,
   units: DesignUnits,
   byteChannels: boolean,
+  isFigma: boolean,
 ): EffectStyle[] =>
   asArray(node.effects ?? node.shadows).flatMap((effect) => {
     if (!isRecord(effect) || effect.visible === false) return [];
@@ -359,7 +381,8 @@ const extractEffects = (
         cssScale: units.scale,
         css:
           kind === "background-blur" || kind === "layer-blur"
-            ? `blur(${cssLength(values.blur, units) ?? "0"})`
+            ? // Figma's blur radius is twice the standard deviation that CSS blur() takes.
+              `blur(${cssLength(isFigma ? values.blur / 2 : values.blur, units) ?? "0"})`
             : [...(inset ? ["inset"] : []), ...lengths, color ?? "rgba(0, 0, 0, 0.2)"].join(" "),
       },
     ];
@@ -424,15 +447,36 @@ const countMasked = (node: GenomeNode, parent: GenomeNode | null): number => {
 };
 
 /**
+ * 轮廓未知的路径：各顶点圆角不同时月维只写 `figma.mixed`，矩形则会给出四个角的数值。
+ * 图层名常是“矩形”，不能靠名称判断。已标切图的外观在切图里，不算缺失。
+ */
+const isIrregular = (node: GenomeNode): boolean =>
+  node.subType === "vector" &&
+  node.borderRadius === "figma.mixed" &&
+  Object.keys(asRecord(node.slices)).length === 0;
+
+/**
  * 填充、描边和效果不会按图层的矩形边界画出来，返回它们会让人画出多余的色块：
  * - `isPureMask`（Figma）只提供裁剪形状；Sketch 的蒙版没有该标记，自身会画出来。
  * - Figma 的 `vector` 是任意路径，已标切图时外观都在切图里；Sketch 的矩形也标为 `vector`，不适用。
+ * - 轮廓不规则且没有切图时，按矩形返回等于编造形状。
  */
 const isShapeOnly = (genome: Genome, node: GenomeNode): boolean =>
+  isIrregular(node) ||
   (isMask(node) && asRecord(node.blend).isPureMask === true) ||
   (asRecord(genome.meta).from === "figma" &&
     node.subType === "vector" &&
     Object.keys(asRecord(node.slices)).length > 0);
+
+/**
+ * 由没有源文件的位图充当的蒙版。Figma 的 ALPHA 蒙版按图片的透明度裁剪，VECTOR 蒙版只按图层边界裁剪，
+ * 月维不区分两者，因此只标记、不判断轮廓。
+ */
+const isBitmapMask = (node: GenomeNode): boolean =>
+  isMask(node) &&
+  asRecord(node.blend).isPureMask === true &&
+  Object.keys(asRecord(node.slices)).length === 0 &&
+  records(node.fills).some((fill) => fillToCss(fill)?.startsWith("image:"));
 
 /** 计算节点的完整样式，`parent` 为 null 表示画板。 */
 export const extractNodeStyle = (
@@ -446,6 +490,7 @@ export const extractNodeStyle = (
   }: { markBitmaps?: boolean; byteChannels?: boolean } = {},
 ): NodeStyle => {
   const shapeOnly = isShapeOnly(genome, node);
+  const isFigma = asRecord(genome.meta).from === "figma";
   const visibleFills = shapeOnly
     ? []
     : resolveLinkedFills(genome, node).filter((fill) => !isRecord(fill) || fill.visible !== false);
@@ -453,11 +498,12 @@ export const extractNodeStyle = (
     markBitmaps && !shapeOnly && visibleFills.length === 0 && isUnslicedBitmap(node)
       ? [{ type: "image" }]
       : visibleFills;
+  const box = getRect(node);
   const fillValues = fills
-    .map((fill) => fillToCss(fill, byteChannels))
+    .map((fill) => fillToCss(fill, byteChannels, box))
     .filter((value): value is string => value !== null);
   const fillDetails = fills
-    .map((fill) => normalizeFillDetail(fill, byteChannels))
+    .map((fill) => normalizeFillDetail(fill, byteChannels, box))
     .filter((fill) => fill.css !== null);
   const typography = extractTypography(node, genome, byteChannels);
   const opacity = roundTo(asRecord(node.blend).opacity ?? node.opacity) ?? 1;
@@ -468,7 +514,8 @@ export const extractNodeStyle = (
       : usableFills.length > 0
         ? layeredBackground(usableFills)
         : (fillValues[0] ?? null);
-  const clipContent = node.clipContent ?? node.clipsContent;
+  // 月维写作 `blend.isClip`，且只在裁剪时给出；其余写法用于兼容。
+  const clipContent = node.clipContent ?? node.clipsContent ?? asRecord(node.blend).isClip;
 
   const layerName = getString(asRecord(node.extraData).layerStyleName);
   const fillName = linkedStyleName(genome, "fillStyles", node.fillLink);
@@ -501,7 +548,7 @@ export const extractNodeStyle = (
     opacity,
     borderRadius: normalizeRadius(node.borderRadius ?? node.cornerRadius ?? node.radii),
     borders: shapeOnly ? [] : extractBorders(node, units, byteChannels),
-    effects: shapeOnly ? [] : extractEffects(node, units, byteChannels),
+    effects: shapeOnly ? [] : extractEffects(node, units, byteChannels, isFigma),
     typography,
     ...(Object.keys(styleNames).length > 0 ? { styleNames } : {}),
     ...(Object.keys(transform).length > 0 ? { transform } : {}),
@@ -509,6 +556,8 @@ export const extractNodeStyle = (
     blendMode: readBlendMode(node),
     clipContent: typeof clipContent === "boolean" ? clipContent : null,
     ...(isMask(node) ? { masksNext: countMasked(node, parent) } : {}),
+    ...(isBitmapMask(node) ? { maskImage: true as const } : {}),
+    ...(isIrregular(node) ? { irregularShape: true as const } : {}),
     css: {},
   };
   style.css = {
@@ -572,6 +621,19 @@ const isStraightLine = ({ layout, background }: NodeStyle, border: BorderStyle):
   border.style === "solid" &&
   Math.min(layout.width, layout.height) === border.width;
 
+/**
+ * 描边比图层的边界框还粗，或同样粗的虚线：图层是一条线，给边界框描边会画成细长的方框。
+ * 同样粗的实线可以直接用背景表示，见 `isStraightLine`。
+ */
+export const isStrokedLine = (style: NodeStyle, border: BorderStyle): boolean => {
+  if (style.background || style.typography || border.css === null || !border.width) return false;
+  const { width, height } = style.layout;
+  const thickness = Math.min(width, height);
+  // 线总是比自身粗细更长；尺寸未知（0×0）的图层不能当作线。
+  if (Math.max(width, height) <= border.width) return false;
+  return thickness < border.width || (thickness === border.width && border.style === "dashed");
+};
+
 /** 多层实线描边无法用 `border` 叠加，改用无模糊的阴影圈表示，从顶到底排列。 */
 const strokeRings = (borders: readonly BorderStyle[], units: DesignUnits): string[] =>
   borders.toReversed().flatMap(({ color, cssWidth, position }) => {
@@ -618,7 +680,8 @@ export const styleToCss = (
     style.borders.every((item) => item.css !== null && item.style === "solid");
   if (border && text) Object.assign(css, textStrokeToCss(border, text, units));
   else if (border && isStraightLine(style, border)) css.background = border.color ?? undefined;
-  else if (border && !useRings) Object.assign(css, strokeToCss(border, units, hasChildren));
+  else if (border && !useRings && !isStrokedLine(style, border))
+    Object.assign(css, strokeToCss(border, units, hasChildren));
 
   const shadowEffects = style.effects.filter((effect) => effect.kind === "shadow");
   const dropShadows = text ? [] : shadowEffects.map((effect) => effect.css);
@@ -668,7 +731,10 @@ export const styleToCss = (
     if (text.italic) css.fontStyle = "italic";
     css.lineHeight = lineHeightToCss(text, units);
     css.letterSpacing = cssLength(text.letterSpacing, units) ?? undefined;
-    if (text.singleLine) css.whiteSpace = "nowrap";
+    // `nowrap` 和默认值都会合并连续空格、去掉行首空格。
+    const keepSpaces = /^ | {2}/.test(text.text ?? "");
+    if (text.singleLine) css.whiteSpace = keepSpaces ? "pre" : "nowrap";
+    else if (keepSpaces) css.whiteSpace = "pre-wrap";
     if (text.textAlign) css.textAlign = text.textAlign;
     if (text.decorationVerified && text.textDecoration && text.textDecoration !== "none") {
       css.textDecoration = decorationToCss(text.textDecoration);

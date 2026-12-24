@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { colorToCss, fillToCss } from "../../src/core/genome/fill";
+import { toNativeStyle } from "../../src/core/genome/native";
 import { createGenomeReader, type GenomeReader } from "../../src/core/genome/reader";
 import { styleToCss } from "../../src/core/genome/style";
 import { inferDesignUnits } from "../../src/core/genome/units";
@@ -141,7 +142,7 @@ describe("extractNodeStyle", () => {
 
   it("matches native linear gradient handles and stays consistent across readers", () => {
     const { style, design } = gradientStyle(buttonGradient);
-    const expected = "linear-gradient(96deg, #38d5f1 0.98%, #9494ff 119.7%)";
+    const expected = "linear-gradient(109.1deg, #38d5f1 0.98%, #9494ff 99.44%)";
 
     expect(style.background).toBe(expected);
     expect(style.fillDetails[0]?.css).toBe(expected);
@@ -177,6 +178,31 @@ describe("extractNodeStyle", () => {
         `linear-gradient(${angle}deg, #38d5f1 0%, #9494ff 100%)`,
       );
     }
+  });
+
+  it("projects skewed handles with the real layer proportions", () => {
+    // Handles and size of a real 516x96 button, checked against its rendered pixels.
+    const node = {
+      id: "button",
+      rect: { x: 0, y: 0, w: 516, h: 96 },
+      fills: [
+        {
+          type: "gradient",
+          gradient: {
+            ...buttonGradient,
+            from: { x: 1.5, y: 0.5 },
+            to: { x: 0.5, y: -0.5 },
+            aspect: { x: 2, y: 0 },
+          },
+        },
+      ],
+    };
+    expect(styleForNode(node).style.background).toBe(
+      "linear-gradient(349.46deg, #38d5f1 0%, #9494ff 100%)",
+    );
+    // Native gradients run perpendicular to from-to in real lengths, so `to` is projected.
+    const [fill] = toNativeStyle(styleForNode(node).style).fills ?? [];
+    expect(fill).toMatchObject({ from: { x: 1.5, y: 0.5 }, to: { x: 1.4331, y: -1.4331 } });
   });
 
   it("falls back to a finite angle for incomplete gradient handles", () => {

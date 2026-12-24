@@ -1,5 +1,6 @@
 import type { GradientStyle, NodeStyle, TypographyStyle } from "../../types/style";
 import { roundTo } from "../../utils/number";
+import { gradientEndPoint, type FillBox } from "./fill";
 
 /** 纯色为 CSS 颜色字符串；渐变保留控制点，可直接对应 iOS 的 startPoint / endPoint。 */
 export type NativeFill = string | Pick<GradientStyle, "type" | "stops" | "from" | "to" | "angle">;
@@ -30,6 +31,9 @@ export interface NativeStyle {
     width: number | null;
     position: string | null;
     style: string | null;
+    /** 虚线的线段与间隔长度。 */
+    dash?: number[];
+    cap?: string;
   }[];
   shadows?: {
     color: string | null;
@@ -52,19 +56,18 @@ export interface NativeStyle {
 export const toNativeLength = (value: number | null, scale: number): number | null =>
   value === null ? null : roundTo(value * scale, 2);
 
-const toFill = (css: string, gradient: GradientStyle | undefined): NativeFill =>
-  gradient
-    ? {
-        type: gradient.type,
-        stops: gradient.stops,
-        from: gradient.from,
-        to: gradient.to,
-        angle: gradient.angle,
-      }
-    : css;
+const toFill = (css: string, gradient: GradientStyle | undefined, box: FillBox): NativeFill => {
+  if (!gradient) return css;
+  const { type, stops, from, angle } = gradient;
+  const end = type === "linear" && !gradient.onlyAngle ? gradientEndPoint(gradient, box) : null;
+  const to = end ? { x: roundTo(end.x) ?? 0, y: roundTo(end.y) ?? 0 } : gradient.to;
+  return { type, stops, from, to, angle };
+};
 
 /** 行高统一换算为绝对长度，原生平台没有百分比行高。 */
-const lineHeightOf = (text: TypographyStyle): number | null => {
+export const lineHeightOf = (
+  text: Pick<TypographyStyle, "lineHeight" | "lineHeightUnit" | "fontSize">,
+): number | null => {
   if (text.lineHeight === null || text.lineHeightUnit === "auto") return null;
   if (text.lineHeightUnit === null || text.lineHeightUnit === "px") return text.lineHeight;
   if (text.fontSize === null) return null;
@@ -72,7 +75,7 @@ const lineHeightOf = (text: TypographyStyle): number | null => {
   return text.lineHeightUnit === "number" ? text.fontSize * text.lineHeight : null;
 };
 
-const toNativeText = (text: TypographyStyle, scale: number): NativeText => {
+const toNativeText = (text: TypographyStyle, scale: number, box: FillBox): NativeText => {
   const output: NativeText = {};
   const fontSize = toNativeLength(text.fontSize, scale);
   const lineHeight = toNativeLength(lineHeightOf(text), scale);
@@ -89,7 +92,7 @@ const toNativeText = (text: TypographyStyle, scale: number): NativeText => {
     output.decoration = text.textDecoration;
   }
   if (text.color && !text.color.startsWith("image:")) {
-    output.fill = toFill(text.color, text.gradient);
+    output.fill = toFill(text.color, text.gradient, box);
   }
   if (text.singleLine) output.singleLine = true;
   return output;
@@ -104,7 +107,9 @@ export const toNativeStyle = (style: NodeStyle): NativeStyle => {
   const fills = style.typography
     ? []
     : style.fillDetails.flatMap((fill) =>
-        fill.css === null || fill.type === "image" ? [] : [toFill(fill.css, fill.gradient)],
+        fill.css === null || fill.type === "image"
+          ? []
+          : [toFill(fill.css, fill.gradient, style.layout)],
       );
   if (fills.length > 0) output.fills = fills;
 
@@ -113,11 +118,13 @@ export const toNativeStyle = (style: NodeStyle): NativeStyle => {
   else if (radius) output.cornerRadius = length(radius);
 
   if (style.borders.length > 0) {
-    output.borders = style.borders.map(({ color, width, position, style: line }) => ({
+    output.borders = style.borders.map(({ color, width, position, style: line, dash, cap }) => ({
       color,
       width: toNativeLength(width, scale),
       position,
       style: line,
+      ...(dash ? { dash: dash.map(length) } : {}),
+      ...(cap ? { cap } : {}),
     }));
   }
 
@@ -140,6 +147,6 @@ export const toNativeStyle = (style: NodeStyle): NativeStyle => {
   if (style.opacity !== 1) output.opacity = style.opacity;
   if (style.clipContent) output.clip = true;
   if (style.blendMode) output.blendMode = style.blendMode;
-  if (style.typography) output.text = toNativeText(style.typography, scale);
+  if (style.typography) output.text = toNativeText(style.typography, scale, style.layout);
   return output;
 };

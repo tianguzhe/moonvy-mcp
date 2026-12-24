@@ -78,6 +78,12 @@ tool_timeout_sec = 180
 | `moonvy_cache_stats`           | 查看设计缓存和目录缓存的条目数、累计命中数、未命中数与并发去重次数                     |
 | `moonvy_clear_cache`           | 清 genome 内存缓存                                                                     |
 
+## 铁律：设计没有的，绝不编造
+
+设计稿缺失、异常或含义不明的内容（图片、图标、异形轮廓、渐变、纹理、描边、字体、文案、数值），一律如实暴露，不得用相似的做法代替：不用 CSS 或手写 SVG 仿画，不用 emoji、图标库、生成图、截图裁剪、近似字体或猜测的数值顶替。缺失的图形留同尺寸空位，未知的数值不填，并逐条告诉用户图层 ID、名称和原因。宁可留下诚实的空缺，也不要以假乱真；只有用户本人可以批准例外。
+
+这条规则排在服务说明和 `moonvy_get_ui_spec` 的 `implementationNotes` 最前面，随每次使用传给 AI。工具自身也遵守：轮廓未知的路径标为 `irregularShape`，不返回矩形外观，并列入缺图清单。
+
 ## 推荐工作流
 
 1. 首次：`moonvy_sync_project`（projectUrl + 前端项目绝对路径 workspaceDir），生成 `.moonvy-mcp/catalog.json`（传目录链接时只更新该目录）；在 `aliases.json` 维护代码文件→设计稿名映射，如 `{"pages/index/index.vue": "首页"}`，也支持一个别名映射到多个设计稿。

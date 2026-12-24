@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { compactTree } from "../../src/core/genome/compact";
 import { createGenomeReader } from "../../src/core/genome/reader";
+import { findMissingImages } from "../../src/core/missingImages";
 import type { GenomeNode } from "../../src/types/moonvy";
 import { DEFAULT_UNIT_CONFIG } from "../../src/types/style";
 
@@ -58,6 +59,22 @@ describe("masks", () => {
     expect(reader.extractNodeStyle(mask("other", true)).fills).toEqual([]);
   });
 
+  it("exposes a mask painted by a picture that has no source", () => {
+    const image = { fills: [{ type: "image" }] };
+    const slices = { base: { id: "h", ratio: 2 } };
+    const { reader, byId, cssOf } = read([
+      mask("picture", true, image),
+      box("a"),
+      mask("sliced", true, { ...image, slices }),
+      mask("plain", true),
+    ]);
+    expect(byId.get("picture")).toMatchObject({ masksNext: 1, maskImage: true });
+    expect(cssOf("picture")).toMatchObject({ width: "100px", borderRadius: "20px" });
+    expect(byId.get("sliced")).not.toHaveProperty("maskImage");
+    expect(byId.get("plain")).not.toHaveProperty("maskImage");
+    expect(findMissingImages(reader).images).toMatchObject([{ nodeId: "picture", kind: "image" }]);
+  });
+
   it("does the same for native platforms", () => {
     const { byId } = read([mask("mask", true), box("a")], "figma", "android");
     expect(byId.get("mask")).toMatchObject({ masksNext: 1, style: { cornerRadius: 20 } });
@@ -96,6 +113,93 @@ describe("sliced vectors", () => {
     // Sketch 的矩形同样标为 vector，不能据此丢弃填充。
     const sketch = read([box("rect", { ...sliced, subType: "vector" })], "sketch");
     expect(sketch.cssOf("rect")).toMatchObject({ background: "#000000" });
+  });
+});
+
+describe("irregular paths", () => {
+  // 取自真实设计稿：图层名是“矩形”，实际带弧边，只有圆角标记能看出来。
+  const irregular = { subType: "vector", borderRadius: "figma.mixed" };
+
+  it("reports the missing outline instead of describing a rectangle", () => {
+    const { reader, byId, cssOf } = read([
+      box("矩形", irregular),
+      box("plain", { subType: "vector" }),
+      box("sliced", { ...irregular, slices: { base: { id: "h", ratio: 2 } } }),
+    ]);
+    expect(byId.get("矩形")?.irregularShape).toBe(true);
+    expect(cssOf("矩形")).not.toHaveProperty("background");
+    expect(byId.get("plain")).not.toHaveProperty("irregularShape");
+    expect(byId.get("sliced")).not.toHaveProperty("irregularShape");
+    expect(findMissingImages(reader).images).toMatchObject([{ nodeId: "矩形", kind: "shape" }]);
+  });
+
+  it("does the same for native platforms", () => {
+    const { byId } = read([box("矩形", irregular)], "figma", "android");
+    expect(byId.get("矩形")?.irregularShape).toBe(true);
+    expect(byId.get("矩形")).not.toHaveProperty("style.fills");
+  });
+});
+
+describe("blurs", () => {
+  const effects = [
+    { type: "filterBlur", blur: 20 },
+    { type: "filterBackdropBlur", blur: 8 },
+    { type: "shadow", blur: 6, color: { r: 0, g: 0, b: 0 } },
+  ];
+
+  it("halves Figma blur radii for CSS but not shadows", () => {
+    const { reader, cssOf } = read([box("a", { effects })]);
+    expect(cssOf("a")).toMatchObject({ filter: "blur(10px)", backdropFilter: "blur(4px)" });
+    expect(cssOf("a").boxShadow).toContain("6px");
+    expect(reader.extractNodeStyle(box("a", { effects })).effects[0]?.blur).toBe(20);
+  });
+
+  it("keeps Sketch radii", () => {
+    expect(read([box("a", { effects })], "sketch").cssOf("a")).toMatchObject({
+      filter: "blur(20px)",
+      backdropFilter: "blur(8px)",
+    });
+  });
+});
+
+describe("strokes CSS cannot express", () => {
+  const stroke = (extra: GenomeNode) => [{ w: 3, align: "center", fills: black, ...extra }];
+  const line = (id: string, extra: GenomeNode) =>
+    box(id, { fills: [], rect: { x: 0, y: 0, w: 1, h: 138 }, strokes: stroke(extra) });
+
+  it("returns a thin line as one stroke with its dash pattern, not as a box outline", () => {
+    const { byId, cssOf } = read([
+      line("dashed", { dash: [4, 8], cap: "round" }),
+      line("solid", { dash: [], cap: "none" }),
+    ]);
+    expect(cssOf("dashed")).not.toHaveProperty("outline");
+    expect(byId.get("dashed")?.stroke).toEqual({
+      color: "#000000",
+      width: "3px",
+      position: "center",
+      line: true,
+      dash: ["4px", "8px"],
+      cap: "round",
+    });
+    expect(cssOf("solid")).not.toHaveProperty("outline");
+    expect(byId.get("solid")?.stroke).toMatchObject({ width: "3px", line: true });
+  });
+
+  it("adds the dash pattern to dashed boxes and leaves solid ones alone", () => {
+    const { byId, cssOf } = read([
+      box("dashed", { strokes: stroke({ align: "inside", dash: [6, 2] }) }),
+      box("solid", { strokes: stroke({ align: "inside" }) }),
+    ]);
+    expect(cssOf("dashed")).toMatchObject({ border: "3px dashed #000000" });
+    expect(byId.get("dashed")?.stroke).toMatchObject({ dash: ["6px", "2px"] });
+    expect(byId.get("solid")).not.toHaveProperty("stroke");
+  });
+
+  it("keeps dash and cap in native borders", () => {
+    const { byId } = read([line("dashed", { dash: [4, 8], cap: "round" })], "figma", "android");
+    expect(byId.get("dashed")).toMatchObject({
+      style: { borders: [{ width: 3, dash: [4, 8], cap: "round" }] },
+    });
   });
 });
 
@@ -160,6 +264,39 @@ describe("rich text", () => {
     expect(byId.get("some")?.segments?.map((segment) => segment.italic)).toEqual([true, undefined]);
     const native = read(children, "figma", "android");
     expect(native.byId.get("all")).toMatchObject({ style: { text: { italic: true } } });
+  });
+
+  it("keeps consecutive spaces that nowrap would collapse", () => {
+    const height = { fontSize: 26, lineHeight: { value: 32 } };
+    const { cssOf } = read([
+      text("double", "2020.12.07  16.45", [height]),
+      text("single", "2020.12.07 16.45", [height]),
+      text("wrapped", "a  b", [{ fontSize: 10, lineHeight: { value: 12 } }]),
+    ]);
+    expect(cssOf("double").whiteSpace).toBe("pre");
+    expect(cssOf("single").whiteSpace).toBe("nowrap");
+    expect(cssOf("wrapped").whiteSpace).toBe("pre-wrap");
+  });
+
+  it("returns line height and letter spacing per segment only when they differ", () => {
+    const small = { start: 0, end: 4, fontSize: 26, lineHeight: { value: 32 }, letterSpacing: 0 };
+    const large = { start: 4, end: 8, fontSize: 44, lineHeight: { value: 55 }, letterSpacing: 1 };
+    const children = [
+      text("mixed", "US$ 6.99", [small, large]),
+      text("same", "US$ 6.99", [small, { ...small, start: 4, end: 8 }]),
+    ];
+    const { byId } = read(children);
+    expect(byId.get("mixed")?.segments).toMatchObject([
+      { lineHeight: "32px", letterSpacing: "0px" },
+      { lineHeight: "55px", letterSpacing: "1px" },
+    ]);
+    expect(byId.get("same")?.segments?.[0]).not.toHaveProperty("lineHeight");
+    expect(byId.get("same")?.segments?.[0]).not.toHaveProperty("letterSpacing");
+    const native = read(children, "figma", "android");
+    expect(native.byId.get("mixed")?.segments?.[1]).toMatchObject({
+      lineHeight: 55,
+      letterSpacing: 1,
+    });
   });
 
   it("reports paragraph spacing only when there are several paragraphs", () => {
