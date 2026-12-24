@@ -16,7 +16,7 @@ export const designUrlSchema = z
   .min(1)
   .describe(
     "Moonvy URL such as https://moonvy.com/project/<projectId>/<dirId>/<fileId>. " +
-      "A project or directory URL only works for moonvy_list_pages, moonvy_audit_project, moonvy_get_folder_layers and moonvy_sync_project.",
+      "A project or directory URL only works for moonvy_list_pages, moonvy_audit_project, moonvy_review_designs, moonvy_get_folder_layers and moonvy_sync_project.",
   );
 
 export const frameIdSchema = z

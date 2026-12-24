@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 同时支持 Node.js（≥ 20.19）与 Bun，发布的包可用 `npx` 或 `bunx` 运行；包内附上 `NOTICE.md`
+- 新增 `review` 命令和 `moonvy_review_designs` 工具：检查一个目录或设计稿，生成给 UI 走查用的单个 HTML 报告，在预览图上标出未标切图的图标、没有源文件的图片、不明确的形状和有问题的切图，并汇总字体；推测由后端下发的图片单独归类，多个设计稿里的同一个图标合为一个问题
 - **行为变更**：`moonvy_get_ui_spec` 的 web 说明要求页面按设计图宽度（如 750px）居中显示，不随浏览器窗口放大，便于与设计图 1:1 对比
 - **返回结构变更**：`moonvy_compare_screenshot` 不再把缺图的红色占位计为差异，新增 `placeholderRatio` 表示被排除的面积；画面全部是占位时 `similarity` 为 `null`
 - **行为变更**：`moonvy_export_slices` 重复导出相同内容时返回 `unchanged` 并沿用原文件，不再堆积 `_1` 副本

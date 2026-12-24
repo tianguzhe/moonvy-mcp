@@ -1,9 +1,14 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { loadConfig } from "./config";
 import { SERVER_NAME, SERVER_VERSION } from "./constants";
+import { createAssetCache } from "./core/assets";
+import { createMoonvyClient } from "./core/client";
+import { createGenomeReader } from "./core/genome/reader";
+import { reviewUrl } from "./core/review";
 import { runStdioServer } from "./server";
 import { loadDotEnv } from "./utils/env";
 import { createLogger } from "./utils/logger";
@@ -14,6 +19,8 @@ MCP server (stdio) for reading Moonvy designs and exporting slices.
 
 Usage:
   moonvy-mcp-final             Start the server on stdio
+  moonvy-mcp-final review <url> [report.html]
+                               Check a design or folder and write a report for UI designers
   moonvy-mcp-final --version   Print the version
   moonvy-mcp-final --help      Show this help
 
@@ -31,8 +38,34 @@ Configuration (environment variables only; set MOONVY_ENV_FILE to explicitly loa
   MOONVY_DEBUG                 Set to 1 to write debug logs to stderr
 `;
 
+/** `review` 子命令：检查设计稿并生成给 UI 看的网页。 */
+const runReview = async (args: string[]): Promise<void> => {
+  const [url, file = "moonvy-review.html", ...rest] = args;
+  if (!url || rest.length > 0) throw new Error("usage: review <url> [report.html]");
+  const config = loadConfig(process.env);
+  const output = resolve(file);
+  process.stderr.write("正在检查，设计稿多时需要一两分钟……\n");
+  const summary = await reviewUrl(url, output, {
+    client: createMoonvyClient({ config }),
+    createReader: (genome) => createGenomeReader(genome, { ...config, platform: "web" }),
+    assetCache: createAssetCache(config.cacheTtlMs, 256),
+    assetInflight: new Map(),
+  });
+  process.stdout.write(
+    [
+      `检查了 ${summary.designs} 个设计稿${summary.failed > 0 ? `，${summary.failed} 个失败` : ""}`,
+      `要改：图标未标切图 ${summary.icon}，切图有问题 ${summary.slice}`,
+      `待确认：固定图片 ${summary.picture}`,
+      `一般不用处理：图片 ${summary.dynamic}，形状 ${summary.outline}`,
+      `报告：${output}`,
+      "",
+    ].join("\n"),
+  );
+};
+
 const main = async (): Promise<void> => {
-  const { values } = parseArgs({
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
     options: {
       help: { type: "boolean", short: "h", default: false },
       version: { type: "boolean", short: "v", default: false },
@@ -49,6 +82,12 @@ const main = async (): Promise<void> => {
 
   const envFile = process.env.MOONVY_ENV_FILE;
   if (envFile) loadDotEnv(envFile);
+  const [command, ...args] = positionals;
+  if (command === "review") {
+    await runReview(args);
+    return;
+  }
+  if (command) throw new Error(`unknown command ${command}; see --help`);
   const config = loadConfig(process.env);
   const logger = createLogger(config.debug);
   logger.debug("starting server", { version: SERVER_VERSION });
@@ -71,6 +110,6 @@ const main = async (): Promise<void> => {
 
 await main().catch((error: unknown) => {
   const message = error instanceof Error ? error.message : String(error);
-  process.stderr.write(`[${SERVER_NAME}] failed to start: ${message}\n`);
+  process.stderr.write(`[${SERVER_NAME}] ${message}\n`);
   process.exitCode = 1;
 });

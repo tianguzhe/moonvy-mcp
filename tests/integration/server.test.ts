@@ -80,6 +80,7 @@ const TOOL_NAMES = [
   "moonvy_export_slices",
   "moonvy_download_asset",
   "moonvy_get_screenshot",
+  "moonvy_review_designs",
   "moonvy_sync_project",
   "moonvy_search_designs",
   "moonvy_get_tree_by_name",
@@ -90,7 +91,7 @@ const TOOL_NAMES = [
 ];
 
 describe("MCP server", () => {
-  it("announces itself and exposes all twenty tools with annotations", async () => {
+  it("announces itself and exposes all tools with annotations", async () => {
     const client = await connect();
     expect(client.getServerVersion()).toEqual({ name: SERVER_NAME, version: SERVER_VERSION });
     expect(client.getInstructions()).toContain("moonvy_list_pages");
@@ -806,6 +807,77 @@ describe("asset tools over MCP", () => {
       return request.url === GENOME_URL ? jsonResponse(genome) : undefined;
     });
   };
+
+  it("writes a review report, lists the problems and always reads the latest design", async () => {
+    const page = await pngDataUrl(200, 400, "#ffffff");
+    let icon = "形状";
+    const client = await connect((request) => {
+      if (request.url === "https://fs.moonvy.com/page.png") {
+        return new Response(Buffer.from(page.split(",")[1] ?? "", "base64"), {
+          headers: { "content-type": "image/png" },
+        });
+      }
+      if (request.url !== GENOME_URL) return undefined;
+      const rect = { x: 20, y: 200, w: 24, h: 28 };
+      return jsonResponse({
+        meta: { designRatio: 2 },
+        images: { page: { url: "https://fs.moonvy.com/page.png" } },
+        pages: [
+          {
+            id: "page",
+            name: "登录页",
+            type: "artboard",
+            isFrame: true,
+            rect: { x: 0, y: 0, w: 200, h: 400 },
+            snapshot: "page",
+            children: icon
+              ? [
+                  {
+                    id: "icon",
+                    name: "铃铛",
+                    type: "group",
+                    rect,
+                    children: [{ id: "shape", name: icon, type: "layer", rect }],
+                  },
+                ]
+              : [],
+          },
+        ],
+      });
+    });
+    interface Review {
+      report: string;
+      must: number;
+      failed: number;
+      problems: object[];
+    }
+    const outputDir = await mkdtemp(join(tmpdir(), "moonvy-reviews-"));
+    const review = async () =>
+      payload<Review>(
+        await client.callTool({
+          name: "moonvy_review_designs",
+          arguments: { url: FILE_URL, outputDir },
+        }),
+      );
+    const first = await review();
+    expect(first).toMatchObject({
+      must: 1,
+      failed: 0,
+      problems: [{ level: "must", problem: "图标漏标切图", layer: "铃铛", designs: ["登录页"] }],
+    });
+    const html = await readFile(first.report, "utf8");
+    expect(html).toContain("1 个要改");
+    expect(html).toContain('class="sheet"><img src="data:image/jpeg;base64,');
+
+    // UI 重新上传后立即复查，不能读到缓存里的旧稿，也不能覆盖上一份报告。
+    icon = "";
+    const second = await review();
+    expect(second).toMatchObject({ must: 0, problems: [] });
+    expect((await readdir(outputDir)).length).toBe(2);
+
+    await rm(outputDir, { recursive: true, force: true });
+    await client.close();
+  });
 
   it("lists, exports and downloads assets", async () => {
     const client = await connectWithSlice(await pngDataUrl(8, 8), await pngDataUrl(16, 16));

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -28,6 +28,11 @@ const run = (args: string[], cwd = process.cwd(), env = process.env) =>
   });
 
 describe("CLI (dist/index.js)", () => {
+  it("starts with Node.js, so that both npx and bunx can run it", async () => {
+    // bunx 也认这一行；写成 bun 时，只装了 Node.js 的电脑会无法启动。
+    expect((await readFile(BIN, "utf8")).split("\n")[0]).toBe("#!/usr/bin/env node");
+  });
+
   it("prints the version and help without starting a server", async () => {
     const version = await run(["--version"]);
     expect(version.stdout.trim()).toBe(pkg.version);
@@ -36,6 +41,16 @@ describe("CLI (dist/index.js)", () => {
     expect(help.stdout).toContain("moonvy-mcp-final");
     expect(help.stdout).toContain("MOONVY_TOKEN");
     expect(help.stderr).toBe("");
+  });
+
+  it("explains wrong review usage and unknown commands", async () => {
+    const usage = await run(["review"]);
+    expect(usage).toMatchObject({ code: 1, stdout: "" });
+    expect(usage.stderr).toContain("usage: review <url> [report.html]");
+
+    const unknown = await run(["reviw"]);
+    expect(unknown.code).toBe(1);
+    expect(unknown.stderr).toContain("unknown command reviw");
   });
 
   it("reports an explicit env file that does not exist", async () => {
@@ -61,7 +76,7 @@ describe("CLI (dist/index.js)", () => {
       await client.connect(transport);
 
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(22);
+      expect(tools).toHaveLength(23);
 
       const parsed = await client.callTool({
         name: "moonvy_parse_url",

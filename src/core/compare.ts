@@ -92,7 +92,7 @@ const idOf = (node: GenomeNode): string => String(node.id ?? node.nodeId);
 /**
  * 图层在所属画板中的范围。旋转或翻转后的实际范围未知，改用包含它的最近一层未变换的父图层。
  */
-const locateInPage = (
+export const locateInPage = (
   nodeId: string,
   reader: Pick<GenomeReader, "findNode">,
 ): { page: GenomeNode; box: Rect; transformed: boolean } | null => {
