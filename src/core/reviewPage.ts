@@ -177,9 +177,16 @@ const still = matchMedia("(prefers-reduced-motion:reduce)"), narrow = matchMedia
 
 // Keyed by report time: a new report re-checks everything, so old answers must not carry over.
 const KEY = "moonvy-review:" + body.dataset.time;
-let done = {};
-// Storage may be blocked for local files; answers then last until the page is closed.
-try { done = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
+let done = {}, restored = false;
+// Never touch localStorage while the page loads. When opening the report also starts Chrome,
+// an early read can bind the page to a store that is not ready, and later answers are lost on reload.
+const restore = () => {
+  if (restored) return;
+  restored = true;
+  // Storage may be blocked for local files; answers then last until the page is closed.
+  try { done = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
+  refresh();
+};
 // One task may cover several places: the same icon in different designs.
 const taskOf = (at) => $(".task[data-at='" + at + "']")?.dataset.task;
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(done)); } catch {} };
@@ -321,6 +328,8 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   if (b.dataset.answer) {
+    // Answered before the delayed restore: load the earlier answers first, or saving would erase them.
+    restore();
     const t = b.closest("[data-task]").dataset.task;
     if (done[t] === b.dataset.answer) { delete done[t]; save(); refresh(); return; }
     done[t] = b.dataset.answer; save(); refresh();
@@ -396,6 +405,7 @@ addEventListener("resize", () => { arrange(); show(true); });
 
 const begin = () => {
   refresh(); arrange(); show(true);
+  setTimeout(restore, 1000);
   if (!still.matches && !state()) { const to = cam; cam = { ...to, k: to.k * 1.35 }; apply(); fly(to); }
 };
 // Board heights are only known once the embedded pictures are read.

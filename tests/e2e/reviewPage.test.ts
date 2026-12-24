@@ -155,6 +155,15 @@ describe.skipIf(!CHROME)("review page in a browser", () => {
     expect(problems).toEqual([]);
   });
 
+  it("keeps earlier answers when one is changed right after opening", async () => {
+    await run(`window.before = true; location.reload()`);
+    await see(`!window.before && document.readyState === "complete"`);
+    // 记录要稍后才读取；此时再点一次“已修改”应当只撤销这一条。
+    await click("[data-task=d0-1] [data-answer=fixed]");
+    expect(await run(`Object.values(localStorage)`)).toEqual([`{"d2-1":"skip"}`]);
+    expect(problems).toEqual([]);
+  });
+
   it("drags the canvas without opening a design, and opens one on a plain click", async () => {
     await run(`location.hash = ""`);
     await see(`!document.body.classList.contains("focus")`);
