@@ -59,10 +59,10 @@ const NOTE =
 
 /**
  * 路径类图层的默认名称。月维不提供路径数据，矩形与路径的 `subType` 也相同，只能靠名称区分；
- * 椭圆和直线可以用 CSS 准确表达，不算缺图。
+ * 椭圆和直线可以用 CSS 准确表达，不算缺图。`Fill 1`、`Stroke 1` 是导入 SVG 时路径的默认名称。
  */
 const PATH_NAME_RE =
-  /路径|形状|多边形|三角形|星形|钢笔|\b(path|shape|combined|polygon|triangle|star|vector|union|subtract)\b/i;
+  /路径|形状|多边形|三角形|星形|钢笔|\b(path|shape|combined|polygon|triangle|star|vector|union|subtract)\b|\b(fill|stroke) \d+/i;
 
 interface Artwork {
   /** 子树内只有图形，没有文字、切图或缺失的图片。 */

@@ -1,6 +1,6 @@
 import type { FillStyle, Point } from "../../types/style";
 import { clamp, roundTo, toFiniteNumber } from "../../utils/number";
-import { asRecord, isRecord, stringify, type JsonObject } from "../../utils/record";
+import { asArray, asRecord, isRecord, stringify, type JsonObject } from "../../utils/record";
 
 interface GradientGeometry {
   angle: number;
@@ -144,6 +144,36 @@ const linearGradientGeometry = (
   return { angle: (roundTo(angle, 2) ?? 0) % 360, offset, scale: distance / length };
 };
 
+const stopPosition = (stop: unknown): number | null => {
+  const record = asRecord(stop);
+  return toFiniteNumber(record.position ?? record.offset);
+};
+
+/** 按位置排序：月维按添加顺序给出色标，而 CSS 会把位置倒退的色标顶到前一个的位置。 */
+const orderedStops = (gradient: JsonObject): unknown[] => {
+  const stops = asArray(gradient.stops ?? gradient.gradientStops ?? gradient.colors);
+  return stops.some((stop) => stopPosition(stop) === null)
+    ? stops
+    : stops.toSorted((a, b) => (stopPosition(a) ?? 0) - (stopPosition(b) ?? 0));
+};
+
+/**
+ * Figma blends the last stop of an angular gradient back into the first one, while CSS leaves a
+ * hard seam. Repeating both ends one turn away makes CSS interpolate across the seam as well.
+ */
+const closeCircle = (stops: unknown[]): unknown[] => {
+  const first = stops[0];
+  const last = stops.at(-1);
+  const start = stopPosition(first);
+  const end = stopPosition(last);
+  if (start === null || end === null) return stops;
+  return [
+    ...(start > 0 ? [{ ...asRecord(last), position: end - 1 }] : []),
+    ...stops,
+    ...(end < 1 ? [{ ...asRecord(first), position: start + 1 }] : []),
+  ];
+};
+
 /** 格式化单个渐变色标。 */
 const gradientStopToCss = (
   stop: unknown,
@@ -189,9 +219,9 @@ export const fillToCss = (fill: unknown, byteChannels = false, box?: FillBox): s
 
   const opacity = fill.opacity ?? 1;
   const gradient = asRecord(fill.gradient ?? fill);
-  const stops = gradient.stops ?? gradient.gradientStops ?? gradient.colors;
+  const stops = orderedStops(gradient);
 
-  if (Array.isArray(stops) && stops.length > 0) {
+  if (stops.length > 0) {
     const kind = String(gradient.type ?? fill.gradientType ?? fill.type ?? "").toLowerCase();
     const isRadial = kind.includes("radial");
     const isConic = /angular|conic|sweep/.test(kind);
@@ -227,7 +257,7 @@ export const fillToCss = (fill: unknown, byteChannels = false, box?: FillBox): s
       }
     }
 
-    const cssStops = stops
+    const cssStops = (isConic && fill.gradient ? closeCircle(stops) : stops)
       .map((stop) => {
         const record = asRecord(stop);
         const rawPosition = toFiniteNumber(record.position ?? record.offset);
@@ -262,9 +292,9 @@ export const normalizeFillDetail = (
 ): FillStyle => {
   const record = asRecord(fill);
   const gradient = asRecord(record.gradient ?? record);
-  const stops = gradient.stops ?? gradient.gradientStops ?? gradient.colors;
+  const stops = orderedStops(gradient);
 
-  if (Array.isArray(stops) && stops.length > 0) {
+  if (stops.length > 0) {
     return {
       type: stringify(gradient.type ?? record.type, "gradient"),
       opacity: roundTo(record.opacity ?? 1) ?? 1,

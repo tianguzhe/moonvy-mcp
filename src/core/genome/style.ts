@@ -469,6 +469,21 @@ const isShapeOnly = (genome: Genome, node: GenomeNode): boolean =>
     Object.keys(asRecord(node.slices)).length > 0);
 
 /**
+ * Figma 的 `vector` 是任意路径，圆角为 0 时星形、火焰与矩形的数据完全相同，只能提示对照截图。
+ * 有圆角的多为真矩形；细到 2px 以内时轮廓无关紧要。Sketch 的矩形也标为 `vector`，不适用。
+ */
+const isOutlineUnverified = (genome: Genome, node: GenomeNode): boolean => {
+  const { width, height } = getRect(node);
+  return (
+    asRecord(genome.meta).from === "figma" &&
+    node.subType === "vector" &&
+    node.borderRadius === 0 &&
+    Object.keys(asRecord(node.slices)).length === 0 &&
+    Math.min(width, height) > 2
+  );
+};
+
+/**
  * 由没有源文件的位图充当的蒙版。Figma 的 ALPHA 蒙版按图片的透明度裁剪，VECTOR 蒙版只按图层边界裁剪，
  * 月维不区分两者，因此只标记、不判断轮廓。
  */
@@ -557,6 +572,7 @@ export const extractNodeStyle = (
     clipContent: typeof clipContent === "boolean" ? clipContent : null,
     ...(isMask(node) ? { masksNext: countMasked(node, parent) } : {}),
     ...(isBitmapMask(node) ? { maskImage: true as const } : {}),
+    ...(isOutlineUnverified(genome, node) ? { outlineUnverified: true as const } : {}),
     ...(isIrregular(node) ? { irregularShape: true as const } : {}),
     css: {},
   };

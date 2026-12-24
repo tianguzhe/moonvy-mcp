@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 圆角为 0 的 Figma 路径与矩形数据相同（如评分星星），新增 `outlineUnverified` 提示对照截图，避免画成方块
+- 修复渐变色标未按位置排序；角度渐变首尾色标之间补上过渡，不再出现断口
+- 名为 `Fill 1`、`Stroke 1` 的路径（导入 SVG 时的默认名称）列入缺图清单，不再被当成普通色块
 - 修复 Figma 来源的容器裁剪从未输出：改为读取月维实际使用的 `blend.isClip`，web 返回 `overflow: hidden`，Android / iOS 返回 `clip`
 - 修复 Figma 来源的图层模糊和背景模糊在 web 上偏大一倍：CSS `blur()` 取半径的一半；Android / iOS 与 `effects` 仍返回设计稿原值
 - 由无源文件的位图充当的蒙版标 `maskImage` 并列入缺图清单，避免被裁剪的图标画成方块

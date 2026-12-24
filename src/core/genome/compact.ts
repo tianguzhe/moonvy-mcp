@@ -85,6 +85,8 @@ export interface CompactNode {
   maskImage?: true;
   /** 轮廓未知的路径，外观不返回，需要 UI 标切图。 */
   irregularShape?: true;
+  /** 轮廓未知，可能不是矩形，需对照截图。 */
+  outlineUnverified?: true;
   /** 仅 web；原生平台见 `style.borders`。 */
   stroke?: CompactStroke;
   relativeX?: number;
@@ -255,6 +257,7 @@ export const compactTree = ({ tree, ...summary }: LayerTree): CompactTree => {
     if (style.masksNext !== undefined) output.masksNext = style.masksNext;
     if (style.maskImage) output.maskImage = true;
     if (style.irregularShape) output.irregularShape = true;
+    if (style.outlineUnverified) output.outlineUnverified = true;
     const dashedOrLine = strokeOf(style);
     if (dashedOrLine) output.stroke = dashedOrLine;
   };

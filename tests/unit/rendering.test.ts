@@ -140,6 +140,32 @@ describe("irregular paths", () => {
   });
 });
 
+describe("paths that look like rectangles in the data", () => {
+  // A real rating star is stored exactly like a square: vector, radius 0, layer name "蒙版".
+  const vector = { subType: "vector", borderRadius: 0 };
+  const slices = { base: { id: "h", ratio: 2 } };
+
+  it("says the outline is unverified but keeps the appearance", () => {
+    const { byId, cssOf } = read([
+      box("star", vector),
+      box("rect", { borderRadius: 0 }),
+      box("rounded", { ...vector, borderRadius: 12 }),
+      box("sliced", { ...vector, slices }),
+      box("line", { ...vector, rect: { x: 0, y: 0, w: 100, h: 1 } }),
+    ]);
+    expect(byId.get("star")?.outlineUnverified).toBe(true);
+    expect(cssOf("star").background).toBe("#000000");
+    for (const id of ["rect", "rounded", "sliced", "line"]) {
+      expect(byId.get(id)).not.toHaveProperty("outlineUnverified");
+    }
+  });
+
+  it("does not doubt Sketch rectangles, which are always vectors", () => {
+    const { byId } = read([box("rect", vector)], "sketch");
+    expect(byId.get("rect")).not.toHaveProperty("outlineUnverified");
+  });
+});
+
 describe("blurs", () => {
   const effects = [
     { type: "filterBlur", blur: 20 },

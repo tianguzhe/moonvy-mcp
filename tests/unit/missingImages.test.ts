@@ -154,6 +154,13 @@ describe("unsliced icons", () => {
     expect(idsIn(row)).toEqual(["check"]);
   });
 
+  it("recognizes the default layer names of imported SVG paths", () => {
+    // A real flame icon: the path sits next to its slice and used to look like a plain blue box.
+    const names = ["Fill 1", "Stroke 2复制", "Fill", "Backfill 1"];
+    const layers = names.map((name) => path(name, name, [0, 0, 20, 25]));
+    expect(idsIn(...layers, text("label", [30, 0, 80, 20]))).toEqual(["Fill 1", "Stroke 2复制"]);
+  });
+
   it("ignores slices, plain shapes and the system status bar", () => {
     const button = box("btn", "btn", [0, 0, 100, 40], {
       children: [path("bg", "矩形", [0, 0, 100, 40]), path("dot", "椭圆形", [0, 0, 8, 8])],

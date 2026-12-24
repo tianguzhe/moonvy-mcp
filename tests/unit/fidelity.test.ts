@@ -198,6 +198,20 @@ describe("colors", () => {
     expect(cssOf({ id: "a", fills: [solid(1, 1, 1)] }).background).toBe("#ffffff");
   });
 
+  it("orders the stops of angular gradients and closes the circle", () => {
+    // Stops of a real coin ring: listed out of order, starting at 25%.
+    const stop = (position: number, r: number) => ({ position, color: { r, g: 0, b: 0 } });
+    const gradient = {
+      type: "angular",
+      from: { x: 0.5, y: 0.5 },
+      to: { x: 1, y: 0.5 },
+      stops: [stop(0.25, 252), stop(0.48, 254), stop(0.99, 255), stop(0.71, 253)],
+    };
+    expect(cssOf({ id: "a", fills: [{ type: "gradient", gradient }] }).background).toBe(
+      "conic-gradient(from 90deg at 50% 50%, #ff0000 -1%, #fc0000 25%, #fe0000 48%, #fd0000 71%, #ff0000 99%, #fc0000 125%)",
+    );
+  });
+
   it("turns angular gradients into conic ones", () => {
     const gradient = {
       type: "angular",

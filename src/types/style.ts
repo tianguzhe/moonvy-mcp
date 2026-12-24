@@ -196,6 +196,8 @@ export interface NodeStyle {
   maskImage?: true;
   /** 轮廓不是矩形且设计数据没有给出，外观不返回，需要 UI 标切图。 */
   irregularShape?: true;
+  /** 设计数据没有给出轮廓，可能是矩形，也可能是任意路径，需对照截图。 */
+  outlineUnverified?: true;
   /** 可直接使用的 CSS 声明。 */
   css: Record<string, string>;
 }
