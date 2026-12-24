@@ -479,14 +479,14 @@ const readBlendMode = (node: GenomeNode): string | null => {
 
 const isMask = (node: GenomeNode): boolean => asRecord(node.blend).isMask === true;
 
-/** 蒙版裁剪的图层数：从其后一个图层起，到下一个蒙版或脱离蒙版链的图层为止。 */
-const countMasked = (node: GenomeNode, parent: GenomeNode | null): number => {
+/** 蒙版裁剪的图层：从其后一个图层起，到下一个蒙版或脱离蒙版链的图层为止。 */
+const maskedLayers = (node: GenomeNode, parent: GenomeNode | null): GenomeNode[] => {
   const siblings = parent ? childrenOf(parent) : [];
   const following = siblings.slice(siblings.indexOf(node) + 1).filter(isNodeVisible);
   const end = following.findIndex(
     (sibling) => isMask(sibling) || asRecord(sibling.blend).breaksMaskChain === true,
   );
-  return end === -1 ? following.length : end;
+  return end === -1 ? following : following.slice(0, end);
 };
 
 /**
@@ -520,11 +520,36 @@ const isShapeOnly = (genome: Genome, node: GenomeNode): boolean =>
  */
 const ELLIPSE_NAME_RE = /椭圆|\b(oval|ellipse)\b/i;
 
-const isOutlineUnverified = (genome: Genome, node: GenomeNode): boolean => {
+/**
+ * 被裁剪的内容是否超出蒙版或盖住它的角。都没有时，蒙版多半只是与列表行等大的矩形，
+ * 裁不到任何东西；全部提示会淹没真正的异形。旋转过的图层无法按矩形判断，视为会被裁剪。
+ */
+const mayCutContent = (mask: GenomeNode, parent: GenomeNode | null): boolean => {
+  const { x, y, width, height } = getRect(mask);
+  return maskedLayers(mask, parent).some((layer) => {
+    if (asRecord(layer.transform).rotate) return true;
+    const rect = getRect(layer);
+    const left = rect.x - x;
+    const top = rect.y - y;
+    const right = width - left - rect.width;
+    const bottom = height - top - rect.height;
+    const touches = (gap: number): boolean => gap < 1;
+    return (
+      Math.min(left, top, right, bottom) <= -1 ||
+      ((touches(left) || touches(right)) && (touches(top) || touches(bottom)))
+    );
+  });
+};
+
+const isOutlineUnverified = (
+  genome: Genome,
+  node: GenomeNode,
+  parent: GenomeNode | null,
+): boolean => {
   const { width, height } = getRect(node);
   const { from } = asRecord(genome.meta);
   const matters = (): boolean =>
-    (isMask(node) ||
+    ((isMask(node) && mayCutContent(node, parent)) ||
       [...asArray(node.fills), ...asArray(node.strokes)].some(
         (paint) => isRecord(paint) && paint.visible !== false,
       )) &&
@@ -628,9 +653,9 @@ export const extractNodeStyle = (
     visible: isNodeVisible(node),
     blendMode: readBlendMode(node),
     clipContent: typeof clipContent === "boolean" ? clipContent : null,
-    ...(isMask(node) ? { masksNext: countMasked(node, parent) } : {}),
+    ...(isMask(node) ? { masksNext: maskedLayers(node, parent).length } : {}),
     ...(isBitmapMask(node) ? { maskImage: true as const } : {}),
-    ...(isOutlineUnverified(genome, node) ? { outlineUnverified: true as const } : {}),
+    ...(isOutlineUnverified(genome, node, parent) ? { outlineUnverified: true as const } : {}),
     ...(isIrregular(node) ? { irregularShape: true as const } : {}),
     css: {},
   };

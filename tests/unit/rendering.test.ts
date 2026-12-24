@@ -181,7 +181,7 @@ describe("paths that look like rectangles in the data", () => {
     const { byId } = read(
       [
         box("tag", vector),
-        box("mask", { ...vector, fills: [], blend: { isMask: true } }),
+        box("mask", { ...vector, blend: { isMask: true } }),
         box("hit area", { ...vector, fills: [] }),
         box("rounded", { ...vector, borderRadius: 12 }),
         box("sliced", { ...vector, slices }),
@@ -193,6 +193,32 @@ describe("paths that look like rectangles in the data", () => {
     for (const id of ["hit area", "rounded", "sliced", "line"]) {
       expect(byId.get(id)).not.toHaveProperty("outlineUnverified");
     }
+  });
+
+  // List rows are clipped by an invisible mask as large as the row, which cuts nothing off.
+  it("doubts an invisible Sketch mask only when its outline can cut something off", () => {
+    const mask = { ...vector, fills: [], blend: { isMask: true } };
+    const doubted = (rect: object, extra: GenomeNode = {}): boolean =>
+      read([box("mask", { ...mask, ...extra }), box("content", { rect })], "sketch").byId.get(
+        "mask",
+      )?.outlineUnverified === true;
+    expect(doubted({ x: 0, y: 10, w: 100, h: 20 })).toBe(false);
+    expect(doubted({ x: 0, y: 0, w: 30, h: 20 })).toBe(true);
+    expect(doubted({ x: 70, y: 20, w: 30, h: 20 })).toBe(true);
+    expect(doubted({ x: 20, y: 10, w: 100, h: 20 })).toBe(true);
+    // A painted mask shows its own outline whatever it clips.
+    expect(doubted({ x: 0, y: 10, w: 100, h: 20 }, { fills: black })).toBe(true);
+  });
+
+  it("measures nothing for rotated content, whose bounds are not its rect", () => {
+    const { byId } = read(
+      [
+        box("mask", { ...vector, fills: [], blend: { isMask: true } }),
+        box("content", { rect: { x: 0, y: 10, w: 90, h: 20 }, transform: { rotate: 30 } }),
+      ],
+      "sketch",
+    );
+    expect(byId.get("mask")?.outlineUnverified).toBe(true);
   });
 
   it("does not doubt a Sketch layer covering the whole artboard, such as an overlay", () => {
