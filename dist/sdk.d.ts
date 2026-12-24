@@ -150,7 +150,7 @@ interface BorderStyle {
 }
 interface EffectStyle {
   type: string;
-  kind: "shadow" | "background-blur" | "layer-blur" | "other";
+  kind: "shadow" | "background-blur" | "layer-blur" | "unverified-blur" | "other";
   inset: boolean;
   color: string | null;
   offsetX: number;
@@ -163,6 +163,7 @@ interface EffectStyle {
   /** CSS 值，如 `0px 4px 12px 0px rgba(0, 0, 0, 0.08)`。 */
   css: string;
 }
+type TextTransform = "uppercase" | "lowercase" | "capitalize";
 interface TypographyStyle {
   text: string | null;
   fontFamily: string | null;
@@ -174,6 +175,8 @@ interface TypographyStyle {
   letterSpacing: number | null;
   textAlign: string | null;
   textDecoration: string | null;
+  /** 设计稿设置的大小写转换；`text` 是转换前的文字，各段不同时标在 `segments` 上。 */
+  textTransform?: TextTransform;
   /** 为 false 时 `textDecoration` 不可信，不写入样式，需对照截图确认。 */
   decorationVerified: boolean;
   postScriptName: string | null;
@@ -201,6 +204,8 @@ interface TypographySegment {
   letterSpacing?: number | null;
   /** 仅在各段装饰不一致时，写在带装饰的片段上。 */
   textDecoration?: string;
+  /** 仅在各段不一致时返回。 */
+  textTransform?: TextTransform;
   italic?: true;
 }
 /** 节点的完整样式。 */
@@ -252,6 +257,23 @@ interface FlatLayerIndex {
   truncated: boolean;
   maxNodes: number;
 }
+/** 设计稿中的自动布局，长度为源 px。 */
+interface AutoLayout {
+  mode: "row" | "column";
+  gap: number;
+  /** 换行后各行（列）之间的间距。 */
+  crossGap?: number;
+  /** 上、右、下、左。 */
+  padding: [number, number, number, number];
+  justify?: "start" | "center" | "end" | "space-between";
+  align?: "start" | "center" | "end" | "stretch" | "baseline";
+  wrap?: true;
+}
+/** 随内容伸缩（hug）或填满父图层（fill）；固定尺寸时省略。 */
+interface Sizing {
+  width?: "hug" | "fill";
+  height?: "hug" | "fill";
+}
 interface LayerTreeNode extends LayoutMetrics {
   id: string;
   name: string;
@@ -259,10 +281,19 @@ interface LayerTreeNode extends LayoutMetrics {
   text?: string;
   /** 已标记为切图，可直接导出。 */
   hasSlice?: true;
-  /** 组件实例对应的组件名。 */
+  /** 组件实例对应的组件名；属于组件集时为组件集的名称。 */
   component?: string;
+  /** 组件实例的变体属性，如 `{ size: "large" }`。 */
+  variant?: Record<string, string>;
+  /** 设计师设置的自动布局；没有该数据时省略，由坐标推断。 */
+  autoLayout?: AutoLayout;
+  sizing?: Sizing;
+  /** 父图层是自动布局，但该图层单独定位。 */
+  floating?: true;
   style?: NodeStyle;
   children?: LayerTreeNode[];
+  /** 已有代码组件、因此不展开的实例中的文字。 */
+  texts?: string[];
   /** 有子图层未返回时存在（深度、数量限制或切图折叠），值为子图层总数。 */
   childCount?: number;
 }
@@ -285,6 +316,12 @@ interface NamedStyle {
   css: Record<string, string>;
   count: number;
 }
+/** 设计变量在各模式（如浅色、深色）下的取值。 */
+interface DesignVariable {
+  name: string;
+  /** 以模式名为键；引用的变量缺失时为 null。 */
+  modes: Record<string, string | number | boolean | null>;
+}
 /** 设计稿用到的一种字体文件；字族相同而字重不同时需要不同的文件。 */
 interface FontUsage {
   fontFamily: string;
@@ -302,6 +339,10 @@ interface DesignTokens {
   units: DesignUnits;
   /** 可对应到项目主题变量的样式名。 */
   namedStyles: NamedStyle[];
+  /** 图层实际使用的设计变量；没有时省略。 */
+  variables?: (DesignVariable & {
+    count: number;
+  })[];
   colorCounts: {
     value: string;
     count: number;
@@ -708,6 +749,10 @@ interface LayerRef {
   /** 从画板到该图层的名称路径。 */
   path: string;
 }
+type FieldChanges = Record<string, {
+  from: FieldValue | null;
+  to: FieldValue | null;
+}>;
 interface DesignDiff {
   added: (LayerRef & {
     layers: number;
@@ -716,14 +761,11 @@ interface DesignDiff {
     layers: number;
   })[];
   changed: (LayerRef & {
-    changes: Record<string, {
-      from: FieldValue | null;
-      to: FieldValue | null;
-    }>;
+    changes: FieldChanges;
   })[];
 }
-/** 生成设计稿快照；切图内部的图形不展开，其变化由切图 ID 反映。 */
-export declare const createSnapshot: (design: DesignData) => DesignSnapshot;
+/** 生成设计稿（或其中一个图层）的快照；切图内部的图形不展开，其变化由切图 ID 反映。 */
+export declare const createSnapshot: (design: DesignData, nodeId?: string) => DesignSnapshot;
 /** 按图层 ID 比较两份快照。 */
 export declare const compareSnapshots: (before: DesignSnapshot, after: DesignSnapshot) => DesignDiff;
 /**

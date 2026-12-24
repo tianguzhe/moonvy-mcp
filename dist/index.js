@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { SERVER_NAME, SERVER_VERSION, createAssetCache, createGenomeReader, createMoonvyClient, loadConfig, loadDotEnv, reviewUrl, runStdioServer } from "./env-f0ffbebb.js";
+import { SERVER_NAME, SERVER_VERSION, createAssetCache, createGenomeReader, createMoonvyClient, loadConfig, loadDotEnv, reviewUrl, runStdioServer } from "./env-c7e9f00f.js";
 // src/utils/logger.ts
 const write = (level, message, details) => {
 	const line = details === void 0 ? message : `${message} ${safeJson(details)}`;
@@ -69,8 +69,8 @@ const runReview = async (args) => {
 	process.stdout.write([
 		`检查了 ${summary.designs} 个设计稿${summary.failed > 0 ? `，${summary.failed} 个失败` : ""}`,
 		`要改：图标未标切图 ${summary.icon}，切图有问题 ${summary.slice}`,
-		`待确认：固定图片 ${summary.picture}`,
-		`一般不用处理：图片 ${summary.dynamic}，形状 ${summary.outline}`,
+		`待确认：图片未标切图 ${summary.picture}，形状不明确 ${summary.outline}`,
+		`一般不用处理：图片 ${summary.dynamic}`,
 		`报告：${output}`,
 		""
 	].join("\n"));
