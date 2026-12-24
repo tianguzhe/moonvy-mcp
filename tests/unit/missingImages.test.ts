@@ -4,9 +4,11 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { MISSING_MARKER, MISSING_PLACEHOLDER_COLOR } from "../../src/constants";
 import { createGenomeReader } from "../../src/core/genome/reader";
 import {
   findMissingImages,
+  missingImagesError,
   recordMissingImages,
   type MissingImagesFile,
 } from "../../src/core/missingImages";
@@ -55,6 +57,15 @@ describe("recordMissingImages", () => {
         ],
       },
     });
+  });
+
+  it("returns an error to repeat to the user until nothing is missing", async () => {
+    const { error } = await recordMissingImages(dir, design("a"), reader);
+    expect(error).toContain(MISSING_PLACEHOLDER_COLOR);
+    expect(error).toContain(MISSING_MARKER);
+    expect(error).toContain(file());
+    expect((await load()).note).toContain(MISSING_PLACEHOLDER_COLOR);
+    expect(await recordMissingImages(dir, design("a"), complete)).not.toHaveProperty("error");
   });
 
   it("marks a rendered snapshot as visual reference without treating it as a source", () => {
@@ -169,6 +180,82 @@ describe("unsliced icons", () => {
       children: [path("wifi", "路径", [600, 30, 30, 20])],
     });
     expect(idsIn(headset("a", 0, { slices }), button, status)).toEqual([]);
+  });
+
+  it("groups layers that share one picture or component without dropping any", async () => {
+    const picture = (id: string, imageRef?: string) =>
+      box(id, "位图", [0, 0, 80, 80], {
+        type: "layer",
+        fills: [{ type: "image", visible: true, ...(imageRef ? { imageRef } : {}) }],
+      });
+    const play = (id: string) =>
+      box(id, "编组", [0, 0, 48, 48], {
+        type: "instance",
+        masterId: "play-component",
+        children: [path(`${id}-p`, "路径", [0, 0, 20, 20])],
+      });
+    const source = read(
+      picture("a", "gem-hash"),
+      picture("b", "gem-hash"),
+      picture("c", "other-hash"),
+      // Without an identity two layers must never be assumed to be the same.
+      picture("d"),
+      picture("e"),
+      play("f"),
+      play("g"),
+      text("t", [0, 90, 50, 20]),
+    );
+    const { count, images, error } = await recordMissingImages(dir, design("a"), source);
+    expect(count).toBe(7);
+    const asset = Object.fromEntries(images.map((image) => [image.nodeId, image.asset]));
+    expect(asset.a).toBeTruthy();
+    expect(asset.a).toBe(asset.b);
+    expect(asset.a).not.toBe(asset.c);
+    expect(asset.d).toBeUndefined();
+    expect(asset.f).toBe(asset.g);
+    expect(error).toContain("7 layers without source artwork, 5 distinct");
+  });
+
+  it("does not report hairlines, which a divider draws exactly", () => {
+    expect(idsIn(path("h", "路径 13", [0, 0, 387, 1]), path("v", "路径 4", [0, 9, 2, 19]))).toEqual(
+      [],
+    );
+    expect(idsIn(path("arrow", "路径 39", [0, 0, 5, 11]))).toEqual(["arrow"]);
+  });
+
+  it("locates both missing and unverified layers when a design has both", () => {
+    const where = { folder: "短剧3.0", name: "书架-追更", url: "https://moonvy.com/x" };
+    const error = missingImagesError({ missing: 2, distinct: 2, unverified: 3, ...where });
+    expect(error).toContain("ERROR [短剧3.0 / 书架-追更] 2 layers");
+    expect(error).toContain("CHECK [短剧3.0 / 书架-追更] 3 layers");
+    expect(
+      missingImagesError({ missing: 0, distinct: 0, unverified: 0, ...where }),
+    ).toBeUndefined();
+  });
+
+  it("lists unverified outlines separately until they are reported as missing", async () => {
+    const flame = path("flame", "蒙版", [0, 0, 20, 20]);
+    const source = createGenomeReader(
+      {
+        meta: { from: "figma" },
+        pages: [
+          box("page", "Page", [0, 0, 750, 1624], {
+            type: "artboard",
+            children: [
+              { ...flame, subType: "vector", borderRadius: 0 },
+              text("t", [0, 40, 90, 20]),
+            ],
+          }),
+        ],
+      },
+      DEFAULT_UNIT_CONFIG,
+    );
+    const first = await recordMissingImages(dir, design("a"), source);
+    expect(first).toMatchObject({ count: 0, unverified: [{ nodeId: "flame" }] });
+    expect(first.error).toMatch(/^CHECK \[Design a\]/);
+    const second = await recordMissingImages(dir, design("a"), source, ["flame"]);
+    expect(second).toMatchObject({ count: 1, unverified: [] });
+    expect(second.error).toMatch(/^ERROR \[Design a\]/);
   });
 
   it("keeps reported layers across runs until they become slices", async () => {

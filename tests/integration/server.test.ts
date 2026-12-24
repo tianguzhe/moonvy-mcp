@@ -263,13 +263,16 @@ describe("MCP server", () => {
       arguments: { url: FILE_URL, maxChars: 30_000 },
     });
     expect(text(spec).length).toBeLessThanOrEqual(30_000);
-    const { missingImages, omittedItems, nodeCount } = payload<{
+    const { missingImages, missingImagesError, omittedItems, nodeCount } = payload<{
+      missingImagesError: string;
       missingImages: unknown[];
       omittedItems: Record<string, number>;
       nodeCount: number;
     }>(spec);
     expect(missingImages.length).toBeGreaterThan(0);
     expect(omittedItems.missingImages).toBe(600 - missingImages.length);
+    // The list is cut by maxChars, so the error must still carry the real total.
+    expect(missingImagesError).toMatch(/^ERROR \[.+\] 600 layers/);
     expect(nodeCount).toBeGreaterThan(10);
 
     const audit = await client.callTool({
@@ -926,12 +929,68 @@ describe("asset tools over MCP", () => {
       path: join(dir, ".moonvy-mcp", "missing-images.json"),
       count: 1,
       images: [{ nodeId: SKETCH_IDS.cover }],
+      error: expect.stringMatching(/^ERROR \[登录页 \/ 登录页\] 1 layer .*#ff0000.*MOONVY_MISSING/),
     });
     // 不需要额外调用，读取规格时就能看到缺图。
     const spec = payload(
       await client.callTool({ name: "moonvy_get_ui_spec", arguments: { url: FILE_URL } }),
     );
     expect(spec).toMatchObject({ missingImages: [{ nodeId: SKETCH_IDS.cover, kind: "image" }] });
+    await client.close();
+  });
+
+  it("locates missing artwork by folder and design name", async () => {
+    const vector = { type: "layer", subType: "vector", borderRadius: 0, fills: [] };
+    const rect = { x: 0, y: 0, w: 20, h: 20 };
+    const genome: Genome = {
+      meta: { from: "figma" },
+      pages: [
+        { id: "1:1", name: "书架-追更", children: [{ ...vector, id: "1:2", name: "蒙版", rect }] },
+      ],
+    };
+    let folderFails = false;
+    const client = await connect((request) => {
+      if (request.url === GENOME_URL) return jsonResponse(genome);
+      if (request.url !== `${API}/anynode/get`) return undefined;
+      if ((request.body as JsonObject).id === "f") {
+        const node = { ...fileNode, name: "书架-追更", parentId: "dir" };
+        return jsonResponse({ data: { node } });
+      }
+      if (folderFails) return jsonResponse({ message: "no access" }, 403);
+      return jsonResponse({ data: { node: { id: "dir", name: "短剧3.0" } } });
+    });
+    const spec = async () =>
+      payload<JsonObject>(
+        await client.callTool({
+          name: "moonvy_get_ui_spec",
+          arguments: { url: FILE_URL, workspaceDir: dir },
+        }),
+      );
+    // Only an unverified outline: worth a check, but not an error yet.
+    expect(await spec()).toMatchObject({
+      missingImagesError: expect.stringMatching(/^CHECK \[短剧3\.0 \/ 书架-追更\] 1 layer /),
+      unverifiedShapes: [{ nodeId: "1:2", path: "书架-追更 / 蒙版" }],
+    });
+    const saved = JSON.parse(await readFile(join(dir, ".moonvy-mcp/missing-images.json"), "utf8"));
+    expect(saved).toMatchObject({
+      designs: { f: { folder: "短剧3.0", name: "书架-追更", unverified: [{ nodeId: "1:2" }] } },
+    });
+    await client.callTool({
+      name: "moonvy_record_missing_images",
+      arguments: { url: FILE_URL, workspaceDir: dir, nodeIds: ["1:2"] },
+    });
+    const confirmed = await spec();
+    expect(confirmed).toMatchObject({
+      missingImagesError: expect.stringMatching(/^ERROR \[短剧3\.0 \/ 书架-追更\] 1 layer /),
+      missingImages: [{ nodeId: "1:2", kind: "reported" }],
+    });
+    expect(confirmed).not.toHaveProperty("unverifiedShapes");
+
+    // The folder name is a convenience: losing it must not hide the report.
+    folderFails = true;
+    expect(await spec()).toMatchObject({
+      missingImagesError: expect.stringMatching(/^ERROR \[书架-追更\] 1 layer /),
+    });
     await client.close();
   });
 

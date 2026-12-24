@@ -1,11 +1,16 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { STATUS_BAR_RE, TRAVERSAL_LIMITS } from "../constants";
+import {
+  MISSING_MARKER,
+  MISSING_PLACEHOLDER_COLOR,
+  STATUS_BAR_RE,
+  TRAVERSAL_LIMITS,
+} from "../constants";
 import { MoonvyError } from "../errors";
 import type { DesignData, GenomeNode } from "../types/moonvy";
 import type { LayerTreeNode, ScopeOptions } from "../types/style";
-import { asRecord, isRecord, stringify } from "../utils/record";
+import { asRecord, getString, isRecord, records, stringify } from "../utils/record";
 import { redact } from "../utils/redact";
 import { resolveAssetSource } from "./assets";
 import { workspaceDataDir } from "./catalog";
@@ -23,6 +28,8 @@ export interface MissingImage {
   kind: "image" | "icon" | "shape" | "reported";
   width: number;
   height: number;
+  /** 素材标识，来自图片指纹或组件 ID；相同即同一素材。数据中没有依据时省略，不作猜测。 */
+  asset?: string;
   /** 原始图片源仍然不可用；该字段只在带 design 上下文的响应中返回。 */
   sourceAvailable?: false;
   /** 原始切片是否可导出。缺图记录通常为 false。 */
@@ -39,11 +46,17 @@ export interface MissingImage {
   snapshotScope?: "node" | "ancestor";
 }
 
+/** 轮廓未知、可能不是矩形的图层，需对照截图确认；不确定就不标为缺图。 */
+export type UnverifiedShape = Pick<MissingImage, "nodeId" | "name" | "path" | "width" | "height">;
+
 export interface MissingImagesEntry {
+  /** 设计稿所在的月维文件夹名，与 `name` 一起用于在月维中定位；查不到时省略。 */
+  folder?: string;
   name: string;
   url: string;
   checkedAt: string;
   images: MissingImage[];
+  unverified: UnverifiedShape[];
 }
 
 export interface MissingImagesFile {
@@ -54,8 +67,7 @@ export interface MissingImagesFile {
 }
 
 const FILENAME = "missing-images.json";
-const NOTE =
-  "这些图片和图标在月维中未标为切图，没有源文件，需要 UI 处理：请标为切图后重新上传。补齐前代码中只保留同尺寸空位，不使用近似图代替；由接口下发的动态图片可忽略。本文件由 moonvy_record_missing_images 生成。";
+const NOTE = `按 folder（文件夹）和 name（设计稿）在月维中定位，path 是图层路径；asset 相同的是同一张图片或同一个组件。images 里的图片和图标在月维中未标为切图，没有源文件，需要 UI 处理：请标为切图后重新上传。补齐前代码中用同尺寸的 ${MISSING_PLACEHOLDER_COLOR} 色块占位，并留下 ${MISSING_MARKER} 标记，不使用近似图代替；由接口下发的动态图片可忽略。unverified 是轮廓待确认的图层，请对照截图，不是矩形的按缺图处理。本文件由 moonvy_record_missing_images 生成。`;
 
 /**
  * 路径类图层的默认名称。月维不提供路径数据，矩形与路径的 `subType` 也相同，只能靠名称区分；
@@ -63,6 +75,25 @@ const NOTE =
  */
 const PATH_NAME_RE =
   /路径|形状|多边形|三角形|星形|钢笔|\b(path|shape|combined|polygon|triangle|star|vector|union|subtract)\b|\b(fill|stroke) \d+/i;
+
+/** 同一张图片或同一个组件返回相同的标识。 */
+const assetOf = (node: GenomeNode | undefined, kind: MissingImage["kind"]): string | undefined => {
+  if (!node) return undefined;
+  if (kind !== "image") {
+    const masterId = getString(node.masterId);
+    return masterId ? `component:${masterId}` : undefined;
+  }
+  // 叠加多张图片时，单个指纹不足以代表整个图层。
+  const pictures = records(node.fills).filter(
+    (fill) => fill.type === "image" && fill.visible !== false,
+  );
+  const imageRef = pictures.length === 1 ? getString(pictures[0]?.imageRef) : null;
+  return imageRef ? `image:${imageRef}` : undefined;
+};
+
+/** 不同素材的数量；没有标识的图层各算一个。 */
+export const countDistinct = (images: readonly Pick<MissingImage, "nodeId" | "asset">[]): number =>
+  new Set(images.map((image) => image.asset ?? image.nodeId)).size;
 
 interface Artwork {
   /** 子树内只有图形，没有文字、切图或缺失的图片。 */
@@ -78,13 +109,14 @@ export const findMissingImages = (
   reader: Pick<GenomeReader, "buildTree" | "findNode">,
   scope: ScopeOptions = {},
   design?: Pick<DesignData, "genome" | "node">,
-): { images: MissingImage[]; truncated: boolean } => {
+): { images: MissingImage[]; unverified: UnverifiedShape[]; truncated: boolean } => {
   const { tree, truncated } = reader.buildTree({
     ...scope,
     maxDepth: TRAVERSAL_LIMITS.hardMaxDepth,
     maxNodes: TRAVERSAL_LIMITS.hardMaxNodes,
   });
   const images: MissingImage[] = [];
+  const unverified: UnverifiedShape[] = [];
   const artwork = new Map<LayerTreeNode, Artwork>();
   const isPicture = (node: LayerTreeNode): boolean =>
     node.style?.fills.includes("image:unknown") === true || node.style?.maskImage === true;
@@ -102,7 +134,9 @@ export const findMissingImages = (
         children.length > 0
           ? children.some((child) => child.hasPath)
           : node.type === "layer" &&
-            (node.style?.irregularShape === true || PATH_NAME_RE.test(node.name)),
+            (node.style?.irregularShape === true ||
+              // 细到 2px 以内的路径是分割线，轮廓无关紧要，与 `outlineUnverified` 的阈值一致。
+              (PATH_NAME_RE.test(node.name) && Math.min(node.width, node.height) > 2)),
     };
     artwork.set(node, result);
     return result;
@@ -117,15 +151,16 @@ export const findMissingImages = (
   const visit = (node: LayerTreeNode, parents: string[], isRoot: boolean): void => {
     if (node.hasSlice || STATUS_BAR_RE.test(node.name)) return;
     const path = [...parents, node.name];
+    const location: UnverifiedShape = {
+      nodeId: node.id,
+      name: node.name,
+      path: path.join(" / "),
+      width: node.width,
+      height: node.height,
+    };
     const add = (kind: MissingImage["kind"]): void => {
-      images.push({
-        nodeId: node.id,
-        name: node.name,
-        path: path.join(" / "),
-        kind,
-        width: node.width,
-        height: node.height,
-      });
+      const asset = assetOf(reader.findNode(node.id)?.node, kind);
+      images.push({ ...location, kind, ...(asset ? { asset } : {}) });
     };
     if (isPicture(node)) {
       add("image");
@@ -136,11 +171,12 @@ export const findMissingImages = (
         add(node.style?.irregularShape ? "shape" : "icon");
         return;
       }
+      if (node.style?.outlineUnverified) unverified.push(location);
     }
     for (const child of node.children ?? []) visit(child, path, false);
   };
   for (const page of tree) visit(page, [], true);
-  if (!design) return { images, truncated };
+  if (!design) return { images, unverified, truncated };
   const annotated = images.map((image) => {
     try {
       const snapshot = resolveAssetSource(design, image.nodeId, { type: "snapshot" }, reader);
@@ -171,7 +207,49 @@ export const findMissingImages = (
       };
     }
   });
-  return { images: annotated, truncated };
+  return { images: annotated, unverified, truncated };
+};
+
+/**
+ * 要求客户端最后向用户复述的缺图错误；没有问题时返回 undefined。
+ * 列表会被 `maxChars` 裁剪，这里始终给出完整数量。
+ */
+export const missingImagesError = ({
+  missing,
+  distinct,
+  unverified,
+  folder,
+  name,
+  url,
+  path,
+}: {
+  missing: number;
+  distinct: number;
+  unverified: number;
+  folder: string | null;
+  name: string;
+  url: string;
+  path?: string;
+}): string | undefined => {
+  if (missing + unverified === 0) return undefined;
+  const design = folder ? `${folder} / ${name}` : name;
+  const layers = (count: number): string => `${count} ${count === 1 ? "layer" : "layers"}`;
+  return [
+    ...(missing > 0
+      ? [
+          `ERROR [${design}] ${layers(missing)} without source artwork, ${distinct} distinct (missingImages; the same asset value means the same picture or component): draw each one as a solid ${MISSING_PLACEHOLDER_COLOR} box with a ${MISSING_MARKER} <layer ID> comment.`,
+        ]
+      : []),
+    ...(unverified > 0
+      ? [
+          `CHECK [${design}] ${layers(unverified)} with an unverified outline (unverifiedShapes): compare each one with moonvy_get_screenshot; if it is not a rectangle or plain oval, treat it as missing artwork and pass its ID to moonvy_record_missing_images (nodeIds).`,
+        ]
+      : []),
+    `End your final reply to the user with every missing layer under ERROR and every outline you could not confirm under CHECK, one line per distinct asset as "[${design}] layer path (layer ID): reason", adding the count and the other layer IDs when it repeats, followed by the design link ${url}.`,
+    path
+      ? `Full list: ${path}`
+      : "Call moonvy_record_missing_images with workspaceDir to save the full list.",
+  ].join(" ");
 };
 
 const isSliced = (node: GenomeNode): boolean => Object.keys(asRecord(node.slices)).length > 0;
@@ -193,6 +271,7 @@ const describeReported = (nodeId: string, reader: Pick<GenomeReader, "findNode">
     current = parent && reader.findNode(stringify(parent.id ?? parent.nodeId));
   }
   const { width, height } = getRect(found.node);
+  const asset = assetOf(found.node, "reported");
   return {
     nodeId: stringify(found.node.id ?? found.node.nodeId),
     name: stringify(found.node.name),
@@ -200,6 +279,7 @@ const describeReported = (nodeId: string, reader: Pick<GenomeReader, "findNode">
     kind: "reported",
     width,
     height,
+    ...(asset ? { asset } : {}),
   };
 };
 
@@ -239,12 +319,26 @@ export const recordMissingImages = async (
   design: Pick<DesignData, "ids" | "node" | "genome">,
   reader: Pick<GenomeReader, "buildTree" | "findNode">,
   nodeIds: readonly string[] = [],
-): Promise<{ path: string; count: number; images: MissingImage[]; truncated: boolean }> => {
+  folder: string | null = null,
+): Promise<{
+  path: string;
+  count: number;
+  images: MissingImage[];
+  unverified: UnverifiedShape[];
+  truncated: boolean;
+  error?: string;
+}> => {
   const dir = workspaceDataDir(workspaceDir);
   const path = join(dir, FILENAME);
-  const { images: detected, truncated } = findMissingImages(reader, {}, design);
+  const {
+    images: detected,
+    unverified: doubtful,
+    truncated,
+  } = findMissingImages(reader, {}, design);
   const reported = nodeIds.map((nodeId) => describeReported(nodeId, reader));
   let images: MissingImage[] = [];
+  let unverified: UnverifiedShape[] = [];
+  const name = stringify(design.node.name);
   const id = stringify(design.ids.fileId ?? design.ids.dirId);
 
   const update = async (): Promise<void> => {
@@ -259,14 +353,19 @@ export const recordMissingImages = async (
         [...kept, ...reported, ...detected].map((image) => [image.nodeId, image] as const),
       ).values(),
     ];
-    if (images.length === 0 && !previous) return;
+    const missingIds = new Set(images.map((image) => image.nodeId));
+    unverified = doubtful.filter((shape) => !missingIds.has(shape.nodeId));
+    const hasFindings = images.length + unverified.length > 0;
+    if (!hasFindings && !previous) return;
     const designs: MissingImagesFile["designs"] = { ...others };
-    if (images.length > 0) {
+    if (hasFindings) {
       designs[id] = {
-        name: stringify(design.node.name),
+        ...(folder ? { folder } : {}),
+        name,
         url: design.ids.cleanUrl,
         checkedAt: new Date().toISOString(),
         images,
+        unverified,
       };
     }
     const file: MissingImagesFile = { version: 1, note: NOTE, designs };
@@ -284,5 +383,14 @@ export const recordMissingImages = async (
   const pending = runAfter(writeQueue);
   writeQueue = pending;
   await pending;
-  return { path, count: images.length, images, truncated };
+  const error = missingImagesError({
+    missing: images.length,
+    distinct: countDistinct(images),
+    unverified: unverified.length,
+    folder,
+    name,
+    url: design.ids.cleanUrl,
+    path,
+  });
+  return { path, count: images.length, ...(error ? { error } : {}), images, unverified, truncated };
 };

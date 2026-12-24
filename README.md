@@ -80,7 +80,19 @@ tool_timeout_sec = 180
 
 ## 铁律：设计没有的，绝不编造
 
-设计稿缺失、异常或含义不明的内容（图片、图标、异形轮廓、渐变、纹理、描边、字体、文案、数值），一律如实暴露，不得用相似的做法代替：不用 CSS 或手写 SVG 仿画，不用 emoji、图标库、生成图、截图裁剪、近似字体或猜测的数值顶替。缺失的图形留同尺寸空位，未知的数值不填，并逐条告诉用户图层 ID、名称和原因。宁可留下诚实的空缺，也不要以假乱真；只有用户本人可以批准例外。
+设计稿缺失、异常或含义不明的内容（图片、图标、异形轮廓、渐变、纹理、描边、字体、文案、数值），一律如实暴露，不得用相似的做法代替：不用 CSS 或手写 SVG 仿画，不用 emoji、图标库、生成图、截图裁剪、近似字体或猜测的数值顶替。未知的数值不填。宁可留下诚实的空缺，也不要以假乱真；只有用户本人可以批准例外。
+
+缺失的图形有三重防护，避免被当成正常设计：
+
+1. 页面上：画成同尺寸的大红色块（`#ff0000`）并写上图层 ID，代码里留 `MOONVY_MISSING <图层 ID>` 注释。留空、黑、白、灰都不允许，它们看起来像正常设计。
+2. 文件里：记录到 `.moonvy-mcp/missing-images.json`。
+3. 回复里：工具返回 `missingImagesError`（`moonvy_record_missing_images` 为 `error`），要求 AI 在最后逐条列出，并带上「文件夹 / 设计稿」方便在月维中定位，如 `[短剧3.0 / 书架-追更] 图层路径 (图层 ID): 原因`。
+
+轮廓未知、可能不是矩形的图层不直接标红，单独列为“待确认”：`moonvy_get_ui_spec` 的 `unverifiedShapes` 与 json 的 `unverified`。AI 要逐个对照截图，不是矩形的按缺图处理，确认不了的以 CHECK 报给你。
+
+同一张图片或同一个组件多处出现时，`asset` 相同，报错会给出去重后的数量，清单按素材合并并列出全部图层 ID；数据里没有标识的不合并。
+
+上线前在代码中搜索 `MOONVY_MISSING`，确认没有残留。由接口下发的动态图片，经你确认后可以不占位。
 
 这条规则排在服务说明和 `moonvy_get_ui_spec` 的 `implementationNotes` 最前面，随每次使用传给 AI。工具自身也遵守：轮廓未知的路径标为 `irregularShape`，不返回矩形外观，并列入缺图清单。
 
@@ -93,7 +105,7 @@ tool_timeout_sec = 180
    - 再把区块的图层 ID 作为 `nodeId` 传给 `moonvy_get_ui_spec` 精读，逐块实现；需要放大看时用 `moonvy_get_screenshot`。
    - 以返回的精确值为准，别靠看图猜；容器带 `layout` 时按行列、间距和内边距实现，不要照抄绝对坐标；真实颜色常在子节点 `bg`/`text`/`Path` 上。
 4. 切图：`moonvy_list_slices` → `moonvy_export_slices`。倍率相对逻辑尺寸，2x 稿里 28px 的图标在 `scales: [1]` 下为 14px。
-5. 缺图跟进：不自制近似图，也不把渲染快照当作源文件。`moonvy_get_ui_spec` 会在 `missingImages` 列出没有源文件的图片和图标，并明确返回 `sourceAvailable`、`sliceAvailable`、`snapshotAvailable`、`implementationAllowed` 与 `visualComparisonAllowed`；传入 `workspaceDir` 时自动更新 `<workspaceDir>/.moonvy-mcp/missing-images.json`；代码中只留同尺寸空位，快照只用于视觉对照；也可用 `moonvy_record_missing_images` 显式记录；图标按图层名识别，遗漏的用 `nodeIds` 补充；设计师标为切图并重新上传后再次运行，该设计稿的记录会自动移除。
+5. 缺图跟进：不自制近似图，也不把渲染快照当作源文件。`moonvy_get_ui_spec` 会在 `missingImages` 列出没有源文件的图片和图标，并明确返回 `sourceAvailable`、`sliceAvailable`、`snapshotAvailable`、`implementationAllowed` 与 `visualComparisonAllowed`；传入 `workspaceDir` 时自动更新 `<workspaceDir>/.moonvy-mcp/missing-images.json`；代码中用大红色块占位，快照只用于视觉对照；也可用 `moonvy_record_missing_images` 显式记录；图标按图层名识别，遗漏的用 `nodeIds` 补充；设计师标为切图并重新上传后再次运行，该设计稿的记录会自动移除。
 6. 复用组件：给 `moonvy_get_ui_spec` / `moonvy_get_tree` 传 `workspaceDir`，按 `.moonvy-mcp/components.json` 返回 `codeComponents`，见下文。
 7. 设计稿更新：实现完成后调用 `moonvy_diff_design` 保存基准；设计师重新上传后再次调用，只改有变化的部分，完成后传 `saveBaseline: true` 更新基准。
 8. 全量读取：`moonvy_get_folder_layers` 扫描整个文件夹；默认最多返回 2000 个图层，可用 `maxTotalNodes` 调整，并发最多 8。

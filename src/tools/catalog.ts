@@ -7,7 +7,7 @@ import { diffDesign } from "../core/diff";
 import { recordMissingImages } from "../core/missingImages";
 import { MoonvyError, toErrorMessage } from "../errors";
 import { DOWNLOAD_CONCURRENCY, mapConcurrent } from "../utils/concurrency";
-import { loadDesign } from "./load";
+import { loadDesign, loadFolderName } from "./load";
 import { serialize, textTool, tool } from "./response";
 import {
   designUrlSchema,
@@ -161,7 +161,7 @@ export const registerCatalogTools: ToolModule = (server, context) => {
     {
       title: "Record Moonvy images without a source file",
       description:
-        "Record every picture (image:unknown) and vector icon that was not marked as a slice in <workspaceDir>/.moonvy-mcp/missing-images.json, so the UI designer can supply the original assets. Icons are detected by layer name; pass nodeIds for any the detection missed. Never substitute a lookalike or a rendered snapshot. Re-running replaces this design's entry and removes it once every picture is available.",
+        "Record every picture (image:unknown) and vector icon that was not marked as a slice in <workspaceDir>/.moonvy-mcp/missing-images.json, so the UI designer can supply the original assets. Icons are detected by layer name; pass nodeIds for any the detection missed. Layers whose outline is unknown are saved separately under unverified. Entries carry the folder and design name for locating them in Moonvy. Never substitute a lookalike or a rendered snapshot. Re-running replaces this design's entry and removes it once nothing is left.",
       inputSchema: {
         url: designUrlSchema,
         workspaceDir: workspaceDirSchema,
@@ -176,7 +176,8 @@ export const registerCatalogTools: ToolModule = (server, context) => {
     },
     tool(async ({ url, workspaceDir, nodeIds }) => {
       const { design, reader } = await loadDesign(context, url);
-      return recordMissingImages(workspaceDir, design, reader, nodeIds);
+      const folder = await loadFolderName(context, design);
+      return recordMissingImages(workspaceDir, design, reader, nodeIds, folder);
     }),
   );
 

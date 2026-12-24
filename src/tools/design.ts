@@ -11,7 +11,9 @@ import { compactTree } from "../core/genome/compact";
 import { formatOutline } from "../core/genome/format";
 import type { GenomeReader } from "../core/genome/reader";
 import {
+  countDistinct,
   findMissingImages,
+  missingImagesError,
   recordMissingImages as writeMissingImages,
 } from "../core/missingImages";
 import { getScreenshot } from "../core/screenshot";
@@ -21,7 +23,7 @@ import type { DesignMeta, Platform } from "../types/style";
 import { roundTo } from "../utils/number";
 import { redactSecrets } from "../utils/redact";
 import { renderWithinBudget, takeWithinBudget, trimLists } from "./budget";
-import { loadDesign } from "./load";
+import { loadDesign, loadFolderName } from "./load";
 import { fail, ok, textTool, tool } from "./response";
 import {
   componentsWorkspaceSchema,
@@ -90,13 +92,13 @@ const COMMON_NOTES = [
   "segments carry the style of each text run and override the node's own text style; textDecoration and italic appear only on the runs that have them, lineHeight and letterSpacing only when the runs differ. paragraphSpacing is extra space between paragraphs, which are separated by line breaks in text: render each one as its own block.",
   "An exported slice already contains the layer's fill, border, shadow and opacity: use either the image or the style, never both. When a parent has opacity below 1, check the exported image first, because it may already include that opacity too.",
   "Nodes with hasSlice have exportable artwork: use moonvy_export_slices for icons and illustrations, but build plain shapes in code when the style already describes them (solid or gradient fill, radius, no images). Use moonvy_download_asset for snapshots and image fills.",
-  "missingImages lists pictures (image:unknown), icons and irregular shapes whose original source is unavailable because they were not marked as slices. snapshotAvailable only means a rendered Moonvy snapshot exists for visual comparison; it does not make the original asset available. Call moonvy_record_missing_images with the project root as workspaceDir, and list the gaps so the UI designer can supply them. Icon detection relies on layer names: if the screenshot shows artwork that is neither hasSlice nor listed, pass its layer ID in nodeIds.",
+  "missingImages lists pictures (image:unknown), icons and irregular shapes whose original source is unavailable because they were not marked as slices. snapshotAvailable only means a rendered Moonvy snapshot exists for visual comparison; it does not make the original asset available. Call moonvy_record_missing_images with the project root as workspaceDir, and repeat missingImagesError with every gap at the end of your final reply, so the UI designer can supply them. Icon detection relies on layer names: if the screenshot shows artwork that is neither hasSlice nor listed, pass its layer ID in nodeIds.",
   "transform (rotate, flipH, flipV) is the raw design value and is not applied to the style. rotate is clockwise degrees around the top left corner of the layer, not its center. Exported slices are the exception: they are already in their final orientation, including flips of the layers above, so mirror only their position and never the image.",
   "Letter case may be wrong: an uppercase transform set in the design tool is not exported, so text can read Special Gift while the design shows SPECIAL GIFT. Check moonvy_get_screenshot for headings and buttons.",
   "unverifiedDecoration marks a text decoration that Sketch designs often report wrongly: it may be a strikethrough (such as an old price) or not exist at all. Draw nothing unless moonvy_get_screenshot shows it.",
-  "maskImage marks a mask painted by a picture without a source, also listed in missingImages. The clipping outline may be the picture's transparency, which is not in the data: check the screenshot. Unless the clipped layers visibly fill the mask's bounds, leave them out as a gap instead of drawing them as full rectangles.",
+  "maskImage marks a mask painted by a picture without a source, also listed in missingImages. The clipping outline may be the picture's transparency, which is not in the data: check the screenshot. Unless the clipped layers visibly fill the mask's bounds, draw the mask as a missing placeholder instead of drawing them as full rectangles.",
   "irregularShape marks a path whose outline is not a rectangle and is not in the data, whatever its layer name says. Its fill, border and effects are withheld on purpose; it is also listed in missingImages with kind shape. If it is a mask, the clipping outline is unknown too.",
-  "outlineUnverified marks a path whose outline is not in the data: it may be a plain rectangle or any other shape, such as a star. Check the screenshot before drawing it. A layer named Oval, Ellipse or 椭圆形 that the screenshot shows as a plain oval is border-radius 50%. If it is not a rectangle, do not draw it: leave a gap and report its ID with moonvy_record_missing_images (nodeIds).",
+  "outlineUnverified (also listed in unverifiedShapes) marks a path whose outline is not in the data: it may be a plain rectangle or any other shape, such as a star. Check the screenshot before drawing it. A layer named Oval, Ellipse or 椭圆形 that the screenshot shows as a plain oval is border-radius 50%. If it is any other shape, draw it as a missing placeholder and report its ID with moonvy_record_missing_images (nodeIds).",
   "stroke appears when CSS border or outline cannot reproduce the stroke. dash is the real pattern (alternating dash and gap lengths) and cap the line ending: CSS dashed uses its own pattern, so draw an SVG stroke with exactly these values. line: true means the layer is a single straight line along the longer side of its box, not an outlined box.",
   "Paths have no geometry: layers without hasSlice named like Path, Shape, Combined Shape, Fill 1, Stroke 1, Oval, 路径, 形状 or 椭圆形 only carry a bounding box with fill or border. Never draw them as rectangles; treat them as missing images. A plain oval is border-radius 50%.",
 ] as const;
@@ -388,16 +390,39 @@ export const registerDesignTools: ToolModule = (server, context) => {
         recordMissingImages,
       }) => {
         const { design, reader } = await loadDesign(context, url, platform);
-        const missingImages = findMissingImages(reader, { frameId, nodeId }, design).images.map(
-          ({ nodeId: id, ...image }) => ({
-            ...image,
-            nodeId: format === "tree" ? reader.shortId(id) : id,
-          }),
+        const found = findMissingImages(reader, { frameId, nodeId }, design);
+        const withOutputId = <T extends { nodeId: string }>({ nodeId: id, ...item }: T) => ({
+          ...item,
+          nodeId: format === "tree" ? reader.shortId(id) : id,
+        });
+        const shouldRecord = workspaceDir !== undefined && recordMissingImages;
+        const folder =
+          shouldRecord || found.images.length + found.unverified.length > 0
+            ? await loadFolderName(context, design)
+            : null;
+        const missingImagesFile = shouldRecord
+          ? await writeMissingImages(workspaceDir, design, reader, [], folder)
+          : undefined;
+        // 人工登记过的图层已确认是缺图，不能再算作待确认。
+        const reported = new Map(
+          missingImagesFile?.images
+            .filter((image) => image.kind === "reported")
+            .map((image) => [image.nodeId, image]),
         );
-        const missingImagesFile =
-          workspaceDir && recordMissingImages
-            ? await writeMissingImages(workspaceDir, design, reader)
-            : undefined;
+        const confirmed = found.unverified.flatMap((shape) => reported.get(shape.nodeId) ?? []);
+        const missingImages = [...found.images, ...confirmed].map(withOutputId);
+        const unverifiedShapes = found.unverified
+          .filter((shape) => !reported.has(shape.nodeId))
+          .map(withOutputId);
+        const imagesError = missingImagesError({
+          missing: missingImages.length,
+          distinct: countDistinct(missingImages),
+          unverified: unverifiedShapes.length,
+          folder,
+          name: String(design.node.name),
+          url: design.ids.cleanUrl,
+          path: missingImagesFile?.path,
+        });
         // 频次与取值列表重复，需要时由 moonvy_extract_tokens 提供。
         const {
           colorCounts: _colors,
@@ -413,6 +438,7 @@ export const registerDesignTools: ToolModule = (server, context) => {
             design: reader.extractDesignMeta(design.node),
             tokens,
             ...(missingImages.length > 0 ? { missingImages } : {}),
+            ...(unverifiedShapes.length > 0 ? { unverifiedShapes } : {}),
           },
           listBudget,
         );
@@ -422,6 +448,7 @@ export const registerDesignTools: ToolModule = (server, context) => {
           { detail, format, maxChars, workspaceDir },
           {
             source: design.ids,
+            ...(imagesError ? { missingImagesError: imagesError } : {}),
             ...lists,
             ...(Object.keys(omitted).length > 0 ? { omittedItems: omitted } : {}),
             ...(missingImagesFile

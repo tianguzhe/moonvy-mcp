@@ -2,6 +2,7 @@ import type { GenomeReader } from "../core/genome/reader";
 import { isMoonvyError, MoonvyError } from "../errors";
 import type { DesignData, MoonvyIds } from "../types/moonvy";
 import type { Platform } from "../types/style";
+import { getString } from "../utils/record";
 import type { ToolContext } from "./types";
 
 /** 加载设计稿并创建 genome 读取器。 */
@@ -12,6 +13,23 @@ export const loadDesign = async (
 ): Promise<{ design: DesignData; reader: GenomeReader }> => {
   const design = await context.client.getDesignData(url);
   return { design, reader: context.createReader(design.genome, platform) };
+};
+
+/** 查询设计稿所在文件夹的名称，用于提示用户到月维中定位；设计稿在项目根目录时返回 null。 */
+export const loadFolderName = async (
+  context: Pick<ToolContext, "client">,
+  { ids, node }: DesignData,
+): Promise<string | null> => {
+  // 链接可能省略目录，此时 `dirId` 就是设计稿自身。
+  const folderId = getString(node.parentId) ?? (ids.fileId ? ids.dirId : null);
+  if (!folderId) return null;
+  try {
+    return getString((await context.client.fetchNodeFull(ids.projectId, folderId)).name);
+  } catch (error) {
+    // 文件夹名只是辅助信息，查不到时仍要报出缺图，此时只显示设计稿名。
+    if (isMoonvyError(error)) return null;
+    throw error;
+  }
 };
 
 /** 从可选图层参数或设计链接中解析资源工具的目标 ID。 */

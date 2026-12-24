@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 缺图记录新增 `asset`，标识同一张图片或同一个组件；报错同时给出总处数与去重后的素材数
+- 修复 2px 以内的分割线被当成缺失图标
+- **行为变更**：缺图不再留空，改为大红色块（`#ff0000`）加 `MOONVY_MISSING` 标记；`moonvy_get_ui_spec` 返回 `missingImagesError`，`moonvy_record_missing_images` 返回 `error`，要求 AI 最后逐条报给用户，并带上「文件夹 / 设计稿」名称和链接
+- 轮廓未知的图层单独列为“待确认”：`moonvy_get_ui_spec` 返回 `unverifiedShapes`，`missing-images.json` 写入 `unverified`
 - Figma 椭圆的数据与直角矩形相同，按图层名补标 `outlineUnverified`，避免画成方块
 - 修复文字的渐变描边丢失且没有提示：改由 `textStroke` 返回
 - 圆角为 0 的 Figma 路径与矩形数据相同（如评分星星），新增 `outlineUnverified` 提示对照截图，避免画成方块

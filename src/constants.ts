@@ -88,6 +88,12 @@ export const FOLDER_READ_LIMITS = {
 /** Windows 保留文件名。 */
 export const RESERVED_FILENAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 
+/**
+ * 缺图占位色。黑、白、灰和留空都可能是正常设计，看不出缺失；红色也可能出现在设计稿中，
+ * 所以占位块还必须写明图层 ID，并在代码里留 `MISSING_MARKER` 供上线前搜索。
+ */
+export const MISSING_PLACEHOLDER_COLOR = "#ff0000";
+export const MISSING_MARKER = "MOONVY_MISSING";
+
 /** 铁律：设计缺失或异常时必须暴露，不得自行补画。服务说明和 UI 规格共用，且都排在最前。 */
-export const MISSING_DESIGN_RULE =
-  "IRON RULE: never invent what the design does not provide. When anything is missing, abnormal or ambiguous (picture, icon, irregular shape, gradient, texture, stroke, font, text or value), do not replace it with something similar: no CSS drawing, hand-written SVG, emoji, icon library, generated image, cropped screenshot, substitute font or guessed value. Leave missing artwork as an empty box of the same size, leave unknown values unset, and report every gap to the user with its layer ID, name and reason. An honest gap is always better than a convincing fake; only the user can approve an exception.";
+export const MISSING_DESIGN_RULE = `IRON RULE: never invent what the design does not provide. When anything is missing, abnormal or ambiguous (picture, icon, irregular shape, gradient, texture, stroke, font, text or value), do not replace it with something similar: no CSS drawing, hand-written SVG, emoji, icon library, generated image, cropped screenshot, substitute font or guessed value. Draw missing artwork as a solid ${MISSING_PLACEHOLDER_COLOR} box of the same size and position, with its layer ID as visible text when it fits and a ${MISSING_MARKER} <layer ID> comment in the code. Never leave it empty, transparent, black, white or gray: those look like finished design. Layers above it stay on top. Leave unknown values unset. End your final reply with an ERROR list of every gap: folder and design name, layer path, layer ID and reason. An honest gap is always better than a convincing fake; only the user can approve an exception, such as a picture the app loads at runtime.`;
