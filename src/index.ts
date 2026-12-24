@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 import { loadConfig } from "./config";
@@ -46,10 +47,13 @@ const main = async (): Promise<void> => {
     return;
   }
 
-  if (process.env.MOONVY_ENV_FILE) loadDotEnv(process.env.MOONVY_ENV_FILE);
+  const envFile = process.env.MOONVY_ENV_FILE;
+  if (envFile) loadDotEnv(envFile);
   const config = loadConfig(process.env);
   const logger = createLogger(config.debug);
   logger.debug("starting server", { version: SERVER_VERSION });
+  // 变量也可能已由客户端直接传入，因此只提示，不中止启动。
+  if (envFile && !existsSync(envFile)) logger.error(`MOONVY_ENV_FILE ${envFile} does not exist`);
   if (!config.token) {
     logger.error(
       "MOONVY_TOKEN is not set; design tools will report an auth error until it is configured",

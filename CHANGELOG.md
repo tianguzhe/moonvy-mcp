@@ -2,15 +2,26 @@
 
 ## Unreleased
 
-- 资源下载、截图和切图导出共享按 URL/hash 的内存缓存与并发去重，`moonvy_cache_stats` 和 Web 控制台增加资源缓存统计；`moonvy_clear_cache` 会清空全部运行时缓存
+- 修复目录列表最后一页超出 `limit` 时未标 `truncated`，导致 `moonvy_sync_project` 误删未列出的设计稿及其 tags、aliases
+- **行为变更**：`moonvy_sync_project` 传目录链接时只更新该目录，保留同一项目其他目录的条目
+- 修复 `moonvy_compare_screenshot` 拒绝 100 字符以内的文件路径、无法识别 JPEG base64、拉伸变形后仍得高分、透明区域按黑色比较；**返回结构变更**：`similarity` 改为相同像素占比，新增 `sameAspectRatio` 与 `worstRegions`，移除 `meanAbsoluteError`
+- `moonvy_get_ui_spec` 的长列表与 `moonvy_audit_project` 纳入 `maxChars`，省略的条数见 `omittedItems`
+- `moonvy_audit_project` 修复嵌套图层越界漏报、文本溢出误报与漏报、隐藏子图层计为可见，文件或图层未扫全时标 `truncated`；**返回结构变更**：`files` 移到顶层，画板只在 `frames` 中返回
+- 修复清空缓存时仍在进行的加载把旧数据写回缓存
+- **行为变更**：`moonvy_get_tree_by_name` 只有部分匹配时返回 `ambiguous` 候选，不再直接取稿
+- `moonvy_export_slices` 与 `moonvy_audit_project` 改为并发处理（最多 6 个），结果顺序不变
+- 接口报错附带截断后的响应片段，不再因响应过长而丢失原因
+- 修复 `moonvy_download_asset` 把「icon v1.5」中的 `.5` 当作扩展名删掉
+- `aliases.json` 格式错误时报错；`MOONVY_ENV_FILE` 指向的文件不存在时在 stderr 提示
+- `moonvy_get_folder_layers` 的 `succeeded` 不再计入因额度用完而跳过的文件
+- 修复文件较多时 `moonvy_get_folder_layers` 的响应略超 `maxChars`
+- 资源下载、截图和切图导出共享按 URL/hash 的内存缓存与并发去重，`moonvy_cache_stats` 增加资源缓存统计；`moonvy_clear_cache` 会清空全部运行时缓存
 - 新增 `moonvy_audit_project`，统一返回文件、画板方向、单位、同名图层、越界、文本溢出风险、缺图状态和切片清单
 - 新增 `moonvy_compare_screenshot`，对实现截图与 Moonvy 预览做整体像素相似度初筛；明确声明不替代逐元素视觉验收
-- Web 控制台增加进程 PID、断线重连提示和资源缓存信息；桌面端压缩为单屏布局，缓存统计仍只代表当前 MCP 进程启动后的累计值
 - Moonvy URL 缓存键统一去掉尾部斜杠，减少同一设计不同链接写法造成的重复读取
 - 缺图响应增加 `sourceAvailable`、`snapshotAvailable`、`snapshotSourceNodeId` 和 `snapshotScope`，明确区分原始资源缺失与可用于视觉对照的渲染快照；快照不会被当作源资源
 - `moonvy_get_screenshot` 增加 `renderedScope`，明确返回图层本身、祖先裁剪、完整祖先或文件预览；`moonvy_get_design` 增加 `previewAsset` 下载提示
 - `moonvy_get_ui_spec` 传入 `workspaceDir` 时默认自动更新 `.moonvy-mcp/missing-images.json`，可用 `recordMissingImages: false` 关闭
-- 新增可选本地 Web 控制台：`bun dist/index.js --web`，默认访问 `http://127.0.0.1:8787`，与 stdio MCP 共用缓存并展示运行状态和缓存遥测；默认只监听本机，启动后在 stderr 打印访问地址并打开默认浏览器，可用 `--no-open` 关闭自动打开
 - 目录列表增加 30 秒短 TTL 缓存和并发请求去重，连续读取文件夹时减少重复 BFS API 请求；`moonvy_clear_cache` 会同时清除目录缓存
 - 新增 `moonvy_cache_stats`，可直接验证设计缓存和目录缓存的命中率与并发请求去重
 - `moonvy_get_folder_layers` 返回 `loadedFiles`、`skippedFiles`、`truncatedFiles` 和 `budgetExhaustedBy`，明确说明文件夹结果被字符或图层预算截断的原因

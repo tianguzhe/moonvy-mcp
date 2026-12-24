@@ -26,7 +26,7 @@ export const registerAssetTools: ToolModule = (server, context: ToolContext) => 
     {
       title: "Compare implementation with Moonvy screenshot",
       description:
-        "Compare a local implementation screenshot with the rendered Moonvy preview. Returns image dimensions, rendered scope, mean absolute pixel error and an overall similarity score. This is a first-pass visual gate, not a semantic or per-element diff.",
+        "Compare a local implementation screenshot with the rendered Moonvy preview. The screenshot is scaled to the design width without distortion. Returns similarity (share of matching pixels; height present in only one image counts as different), sameAspectRatio, and worstRegions: the areas that differ most, in comparedSize pixels. Pages with much empty space score high even when content is missing, so judge by worstRegions and look at both images. This is a first-pass check, not a semantic or per-element diff.",
       inputSchema: {
         url: designUrlSchema,
         nodeId: z

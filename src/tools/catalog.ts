@@ -78,7 +78,7 @@ export const registerCatalogTools: ToolModule = (server, context) => {
     {
       title: "Get Moonvy layer tree by design name",
       description:
-        "Resolve a design by name/alias from the local catalog and return its styled layer tree. Returns not_found or ambiguous candidates instead of guessing.",
+        "Resolve a design by name/alias from the local catalog and return its styled layer tree. Returns not_found, or ambiguous with candidates when several designs match or the name only matches partially; call again with the exact name or ID of a candidate.",
       inputSchema: {
         name: z.string().min(1).describe("Design name or alias from the catalog."),
         workspaceDir: workspaceDirSchema,
@@ -112,7 +112,8 @@ export const registerCatalogTools: ToolModule = (server, context) => {
         const top = matches[0];
         if (!top) return serialize({ status: "not_found", name, candidates: [] });
         const tied = matches.filter((match) => match.score === top.score);
-        if (tied.length > 1) {
+        // 只有部分匹配时，即使仅一个候选也可能是另一张稿（搜「首页」命中「首页弹窗」）。
+        if (tied.length > 1 || top.matchedBy === "contains") {
           return serialize({
             status: "ambiguous",
             name,

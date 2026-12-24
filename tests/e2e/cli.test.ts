@@ -12,10 +12,11 @@ import pkg from "../../package.json";
 /** 构建产物中的 CLI 入口。 */
 const BIN = join(process.cwd(), "dist", "index.js");
 
-const run = (args: string[], cwd = process.cwd()) =>
+const run = (args: string[], cwd = process.cwd(), env = process.env) =>
   new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn(process.execPath, [BIN, ...args], {
       cwd,
+      env,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -35,6 +36,13 @@ describe("CLI (dist/index.js)", () => {
     expect(help.stdout).toContain("moonvy-mcp-final");
     expect(help.stdout).toContain("MOONVY_TOKEN");
     expect(help.stderr).toBe("");
+  });
+
+  it("reports an explicit env file that does not exist", async () => {
+    const path = join(tmpdir(), "moonvy-no-such-file.env");
+    const { code, stderr } = await run([], undefined, { ...process.env, MOONVY_ENV_FILE: path });
+    expect(code).toBe(0);
+    expect(stderr).toContain(`MOONVY_ENV_FILE ${path} does not exist`);
   });
 
   it("serves the stdio protocol and reads configuration from an explicit env file", async () => {

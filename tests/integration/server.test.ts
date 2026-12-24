@@ -26,12 +26,12 @@ const fileNode: JsonObject = {
   preview: { large: "https://fs.moonvy.com/preview.png?token=preview-secret" },
 };
 
-type Responder = (request: RecordedRequest) => Response | undefined;
+type Responder = (request: RecordedRequest) => Response | undefined | Promise<Response | undefined>;
 
 /** 用假的月维 API 创建服务，并连接 MCP 客户端。 */
 const connect = async (respond: Responder = () => undefined, token = "t0ken") => {
-  const fetchImpl = createFakeFetch((request) => {
-    const custom = respond(request);
+  const fetchImpl = createFakeFetch(async (request) => {
+    const custom = await respond(request);
     if (custom) return custom;
     if (request.url === `${API}/anynode/get`) return jsonResponse({ data: { node: fileNode } });
     if (request.url === GENOME_URL) return jsonResponse(sampleGenome);
@@ -222,6 +222,138 @@ describe("MCP server", () => {
     expect(comparison).toHaveProperty("similarity");
     expect(comparison).toHaveProperty("renderedScope");
     await client.close();
+  });
+
+  it("keeps long lists in UI specs and audits within the character budget", async () => {
+    const files = Array.from({ length: 4 }, (_, i) => ({
+      id: `f${i}`,
+      type: "design",
+      name: `N${i}`,
+      parentId: "d",
+    }));
+    const pictures = Array.from({ length: 600 }, (_, i) => ({
+      id: `9:${i}`,
+      name: `picture ${i}`,
+      type: "layer",
+      rect: { x: 0, y: i * 20, w: 20, h: 20 },
+      fills: [{ type: "image" }],
+    }));
+    const client = await connect((request) => {
+      if (request.url === `${API}/anynode/list`)
+        return jsonResponse({ list: files, hasNext: false });
+      if (request.url !== GENOME_URL) return undefined;
+      return jsonResponse({
+        pages: [
+          {
+            id: "1:1",
+            name: "P",
+            type: "artboard",
+            rect: { x: 0, y: 0, w: 375, h: 12_000 },
+            children: pictures,
+          },
+        ],
+      });
+    });
+
+    const spec = await client.callTool({
+      name: "moonvy_get_ui_spec",
+      arguments: { url: FILE_URL, maxChars: 30_000 },
+    });
+    expect(text(spec).length).toBeLessThanOrEqual(30_000);
+    const { missingImages, omittedItems, nodeCount } = payload<{
+      missingImages: unknown[];
+      omittedItems: Record<string, number>;
+      nodeCount: number;
+    }>(spec);
+    expect(missingImages.length).toBeGreaterThan(0);
+    expect(omittedItems.missingImages).toBe(600 - missingImages.length);
+    expect(nodeCount).toBeGreaterThan(10);
+
+    const audit = await client.callTool({
+      name: "moonvy_audit_project",
+      arguments: { url: "https://moonvy.com/project/p/d", maxFiles: 3, maxChars: 20_000 },
+    });
+    expect(text(audit).length).toBeLessThanOrEqual(20_000);
+    expect(payload(audit)).toMatchObject({
+      totalFiles: 4,
+      scanned: 3,
+      truncated: true,
+      designs: [{ summary: { issueCount: 600 } }, {}, {}],
+    });
+    await client.close();
+  });
+
+  it("audits files concurrently in listing order and isolates failures", async () => {
+    let active = 0;
+    let peak = 0;
+    const list = Array.from({ length: 8 }, (_, i) => ({
+      id: `f${i}`,
+      type: "design",
+      name: `N${i}`,
+      parentId: "d",
+    }));
+    const client = await connect(async (request) => {
+      if (request.url === `${API}/anynode/list`) return jsonResponse({ list, hasNext: false });
+      if (request.url !== `${API}/anynode/get`) return undefined;
+      const { id } = request.body as { id: string };
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      active -= 1;
+      return id === "f2"
+        ? new Response("gone", { status: 404 })
+        : jsonResponse({ data: { node: { ...fileNode, id, name: id } } });
+    });
+    const audit = payload<{ designs: { design: { id: string } }[]; skipped: { id: string }[] }>(
+      await client.callTool({
+        name: "moonvy_audit_project",
+        arguments: { url: "https://moonvy.com/project/p/d" },
+      }),
+    );
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(6);
+    expect(audit.designs.map(({ design }) => design.id)).toEqual([
+      "f0",
+      "f1",
+      "f3",
+      "f4",
+      "f5",
+      "f6",
+      "f7",
+    ]);
+    expect(audit.skipped).toMatchObject([{ id: "f2" }]);
+    await client.close();
+  });
+
+  it("returns partial name matches as candidates instead of guessing", async () => {
+    const workspaceDir = await mkdtemp(join(tmpdir(), "moonvy-by-name-"));
+    const client = await connect((request) =>
+      request.url === `${API}/anynode/list`
+        ? jsonResponse({
+            list: [{ id: "f", type: "design", name: "首页弹窗", parentId: "d" }],
+            hasNext: false,
+          })
+        : undefined,
+    );
+    await client.callTool({
+      name: "moonvy_sync_project",
+      arguments: { projectUrl: "https://moonvy.com/project/p", workspaceDir },
+    });
+    const find = async (name: string) =>
+      payload(
+        await client.callTool({
+          name: "moonvy_get_tree_by_name",
+          arguments: { name, workspaceDir },
+        }),
+      );
+    expect(await find("首页")).toMatchObject({
+      status: "ambiguous",
+      candidates: [{ id: "f", name: "首页弹窗" }],
+    });
+    expect(await find("首页弹窗")).toMatchObject({ status: "ok", design: { id: "f" } });
+    expect(await find("不存在")).toMatchObject({ status: "not_found" });
+    await client.close();
+    await rm(workspaceDir, { recursive: true, force: true });
   });
 
   it("reads every design in a folder with bounded output", async () => {
@@ -420,6 +552,7 @@ describe("MCP server", () => {
       truncated: boolean;
       files: { truncatedBy?: string; layers?: unknown[] }[];
       skippedFiles: number;
+      succeeded: number;
       truncatedFiles: number;
       budgetExhaustedBy?: string;
     }>(
@@ -433,6 +566,7 @@ describe("MCP server", () => {
     expect(result.files).toHaveLength(3);
     expect(result).toMatchObject({
       skippedFiles: 2,
+      succeeded: 1,
       truncatedFiles: 3,
       budgetExhaustedBy: "maxTotalNodes",
     });
@@ -441,7 +575,7 @@ describe("MCP server", () => {
   });
 
   it("counts file entries towards the folder character budget", async () => {
-    const list = Array.from({ length: 40 }, (_, index) => ({
+    const list = Array.from({ length: 120 }, (_, index) => ({
       id: `file-${index}`,
       type: "design",
       name: `设计稿 ${index}`,
@@ -451,10 +585,10 @@ describe("MCP server", () => {
     );
     const result = await client.callTool({
       name: "moonvy_get_folder_layers",
-      arguments: { url: "https://moonvy.com/project/p/d", maxChars: 12_000 },
+      arguments: { url: "https://moonvy.com/project/p/d", maxChars: 25_000 },
     });
-    expect(text(result).length).toBeLessThanOrEqual(12_000);
-    expect(payload(result)).toMatchObject({ totalFiles: 40, truncated: true });
+    expect(text(result).length).toBeLessThanOrEqual(25_000);
+    expect(payload(result)).toMatchObject({ totalFiles: 120, truncated: true });
     await client.close();
   });
 

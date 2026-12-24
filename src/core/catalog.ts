@@ -3,7 +3,10 @@ import { isAbsolute, join, resolve } from "node:path";
 
 import { MoonvyError } from "../errors";
 import type { ProjectNode } from "../types/moonvy";
+import { readJsonIfExists } from "../utils/fs";
+import { isRecord } from "../utils/record";
 import { redact } from "../utils/redact";
+import { parseMoonvyUrl } from "./url";
 
 /**
  * 项目索引（clean-room 实现，工作流思想源自 cinob/moonvy-design-mcp）：
@@ -65,29 +68,28 @@ export const readCatalog = async (workspaceDir: string): Promise<Catalog | null>
 type AliasTarget = string | string[];
 type AliasMap = Record<string, AliasTarget>;
 
+/** 读取用户维护的别名；文件不存在时为空，内容有误时报错，否则别名失效却没有任何提示。 */
 const readAliases = async (workspaceDir: string): Promise<AliasMap> => {
-  try {
-    const raw = await readFile(join(workspaceDataDir(workspaceDir), "aliases.json"), "utf8");
-    const parsed = JSON.parse(raw) as unknown;
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      const aliases: AliasMap = {};
-      for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-        if (typeof value === "string") aliases[key] = value;
-        else if (Array.isArray(value) && value.every((item) => typeof item === "string")) {
-          aliases[key] = value as string[];
-        }
-      }
-      return aliases;
-    }
-  } catch {
-    // aliases 可缺失或损坏，视为空。
+  const path = join(workspaceDataDir(workspaceDir), "aliases.json");
+  const raw = await readJsonIfExists(path);
+  if (raw === undefined) return {};
+  if (!isRecord(raw)) {
+    throw new MoonvyError("DECODE_ERROR", `${path} must be a JSON object keyed by alias.`);
   }
-  return {};
+  const aliases: AliasMap = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value === "string") aliases[key] = value;
+    else if (Array.isArray(value) && value.every((item) => typeof item === "string")) {
+      aliases[key] = value;
+    }
+  }
+  return aliases;
 };
 
 /**
  * 同步项目节点到 catalog；重同步保留已有 aliases/tags，不覆盖用户 aliases.json。
  * `truncated` 表示 `nodes` 不是完整列表，此时未出现的设计稿不能视为已删除，会原样保留。
+ * `projectUrl` 指向目录时只更新该目录，同一项目其他目录的设计稿原样保留。
  */
 export const syncCatalog = async (
   workspaceDir: string,
@@ -105,13 +107,24 @@ export const syncCatalog = async (
   const selected = nodes.filter((node) => wanted.size === 0 || wanted.has(node.type.toLowerCase()));
   const listedIds = new Set(nodes.map((node) => node.id));
   const unlisted = existing.filter((entry) => !listedIds.has(entry.id));
+  const { projectId, dirId } = parseMoonvyUrl(projectUrl);
+  /**
+   * Only an entry whose parent directory was fully scanned can be considered deleted.
+   * If a scanned subdirectory itself was removed, its entries stay until the next full project
+   * sync: a stale entry is harmless, while dropping one loses user-maintained aliases and tags.
+   */
+  const isDeleted = (entry: CatalogEntry): boolean =>
+    !truncated &&
+    (dirId === null ||
+      entry.parentId === dirId ||
+      (entry.parentId !== null && listedIds.has(entry.parentId)));
   /**
    * 设计稿重新上传后 ID 会变，此时按名称沿用别名。仅当旧稿确已消失且新旧两侧都没有重名时才成立，
    * 否则会把别名复制给另一张同名设计稿。
    */
   const findReplaced = (node: ProjectNode): CatalogEntry | undefined => {
-    if (truncated || selected.filter(({ name }) => name === node.name).length > 1) return undefined;
-    const sameName = unlisted.filter((entry) => entry.name === node.name);
+    if (selected.filter(({ name }) => name === node.name).length > 1) return undefined;
+    const sameName = unlisted.filter((entry) => entry.name === node.name && isDeleted(entry));
     return sameName.length === 1 ? sameName[0] : undefined;
   };
 
@@ -130,8 +143,7 @@ export const syncCatalog = async (
     };
   });
 
-  const projectIds = new Set(nodes.map((node) => node.projectId));
-  const retained = truncated ? unlisted.filter((entry) => projectIds.has(entry.projectId)) : [];
+  const retained = unlisted.filter((entry) => entry.projectId === projectId && !isDeleted(entry));
   const designs = [...synced, ...retained];
 
   let cleanProjectUrl = projectUrl;

@@ -1,7 +1,9 @@
+import { TRAVERSAL_LIMITS } from "../constants";
 import type { DesignData, GenomeNode } from "../types/moonvy";
 import type { DesignMeta, Platform } from "../types/style";
 import { stringify } from "../utils/record";
 import type { GenomeReader } from "./genome/reader";
+import { isNodeVisible } from "./genome/style";
 import { findMissingImages } from "./missingImages";
 import { listSlices } from "./slices";
 
@@ -14,30 +16,48 @@ export interface AuditIssue {
 }
 
 export interface DesignAudit {
-  design: DesignMeta;
+  design: Omit<DesignMeta, "frames">;
   frames: Array<
     DesignMeta["frames"][number] & { orientation: "portrait" | "landscape" | "square" }
   >;
   units: { platform: Platform; sourceUnit: "px"; unit: string; scale: number };
-  files: { id: string; name: string; type: string }[];
   missingImages: ReturnType<typeof findMissingImages>["images"];
   slices: ReturnType<typeof listSlices>;
   duplicateNames: { name: string; count: number; nodeIds: string[] }[];
   issues: AuditIssue[];
-  summary: { nodes: number; visibleNodes: number; hiddenNodes: number; issueCount: number };
+  summary: {
+    nodes: number;
+    visibleNodes: number;
+    hiddenNodes: number;
+    issueCount: number;
+    /** 图层数超过遍历上限，其余图层未检查。 */
+    truncated: boolean;
+  };
 }
 
 const nameOf = (node: GenomeNode): string => stringify(node.name, "Untitled");
-const isHidden = (node: GenomeNode): boolean => node.visible === false || node.hidden === true;
+/** 越界容差（源 px），吸收取整误差。 */
+const BOUNDS_TOLERANCE = 1;
+/** 估算宽度超出图层多少才提示，吸收字距和取整误差。 */
+const OVERFLOW_RATIO = 1.15;
+
+const FULL_WIDTH_RE =
+  /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]|\p{Extended_Pictographic}/u;
+
+/**
+ * 单行文字宽度的下限（em）。全角字符在各字体中基本都是 1em；西文字宽随字体差异很大，
+ * 按常见字体的平均值估算会把窄体字（如 Akrobat）大量误报，因此只取窄体字也能达到的宽度。
+ */
+const minimumWidth = (text: string): number =>
+  [...text].reduce((total, char) => total + (FULL_WIDTH_RE.test(char) ? 1 : 0.3), 0);
 
 export const auditDesign = (
   design: DesignData,
   reader: GenomeReader,
   platform: Platform,
-  files: DesignAudit["files"] = [],
 ): DesignAudit => {
-  const meta = reader.extractDesignMeta(design.node);
-  const frames = meta.frames.map((frame) => ({
+  const { frames: metaFrames, ...meta } = reader.extractDesignMeta(design.node);
+  const frames = metaFrames.map((frame) => ({
     ...frame,
     orientation:
       frame.width === frame.height
@@ -46,28 +66,31 @@ export const auditDesign = (
           ? ("landscape" as const)
           : ("portrait" as const),
   }));
-  const rows = reader.flatten({ maxNodes: 10_000, includeHidden: true }).nodes;
+  const { nodes: rows, truncated } = reader.flatten({
+    maxNodes: TRAVERSAL_LIMITS.hardMaxNodes,
+    includeHidden: true,
+  });
   const missingImages = findMissingImages(reader, {}, design).images;
   const slices = listSlices(reader);
   const issues: AuditIssue[] = [];
   const nameMap = new Map<string, string[]>();
   let hiddenNodes = 0;
+  /** 当前隐藏子树的根深度；`rows` 为先序排列，更深的图层都在该子树内。 */
+  let hiddenDepth: number | null = null;
 
   for (const row of rows) {
     const found = reader.findNode(row.id);
     if (!found) continue;
     const node = found.node;
     const name = nameOf(node);
-    if (isHidden(node)) hiddenNodes += 1;
+    const hidden = !isNodeVisible(node);
+    if (hiddenDepth !== null && row.depth <= hiddenDepth) hiddenDepth = null;
+    if (hidden) hiddenDepth ??= row.depth;
+    if (hiddenDepth !== null) hiddenNodes += 1;
     if (name.trim()) nameMap.set(name, [...(nameMap.get(name) ?? []), row.id]);
     const style = reader.extractNodeStyle(node, found.parent);
-    if (
-      style.layout.coordinateSpace === "parent" &&
-      (style.layout.relativeX < 0 ||
-        style.layout.relativeY < 0 ||
-        (style.layout.right !== null && style.layout.right < 0) ||
-        (style.layout.bottom !== null && style.layout.bottom < 0))
-    ) {
+    const { relativeX, relativeY, right, bottom } = style.layout;
+    if (Math.min(relativeX, relativeY, right ?? 0, bottom ?? 0) < -BOUNDS_TOLERANCE) {
       issues.push({
         code: "out_of_bounds",
         severity: "warning",
@@ -76,7 +99,7 @@ export const auditDesign = (
         message: "图层超出父级边界",
       });
     }
-    if (isHidden(node) && /备份|backup|copy|副本|old|旧版/i.test(name)) {
+    if (hidden && /备份|backup|copy|副本|old|旧版/i.test(name)) {
       issues.push({
         code: "hidden_backup",
         severity: "info",
@@ -92,8 +115,8 @@ export const auditDesign = (
       style.typography.fontSize &&
       style.typography.text
     ) {
-      const estimate = [...style.typography.text].length * style.typography.fontSize * 0.62;
-      if (estimate > style.layout.width * 1.08) {
+      const estimate = minimumWidth(style.typography.text) * style.typography.fontSize;
+      if (estimate > style.layout.width * OVERFLOW_RATIO) {
         issues.push({
           code: "text_overflow_risk",
           severity: "warning",
@@ -129,7 +152,6 @@ export const auditDesign = (
     design: meta,
     frames,
     units: { platform, sourceUnit: "px", unit: units.cssUnit, scale: units.scale },
-    files,
     missingImages,
     slices,
     duplicateNames: [...nameMap]
@@ -141,6 +163,7 @@ export const auditDesign = (
       visibleNodes: rows.length - hiddenNodes,
       hiddenNodes,
       issueCount: issues.length,
+      truncated,
     },
   };
 };

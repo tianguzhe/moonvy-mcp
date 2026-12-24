@@ -44,6 +44,23 @@ describe("requestBytes", () => {
     );
   });
 
+  it("truncates long error bodies instead of dropping them", async () => {
+    const jwt = `eyJ${"a".repeat(600)}.${"b".repeat(20)}.${"c".repeat(20)}`;
+    const { fetch } = createFakeFetch(
+      () => new Response(`expired ${jwt} ${"x".repeat(100_000)}`, { status: 401 }),
+    );
+    const error = await requestBytes(
+      "https://fs.moonvy.com/a",
+      { timeoutMs: 1_000, label: "Download" },
+      fetch,
+    ).catch((e: unknown) => e as Error);
+    expect(error).toMatchObject({ status: 401 });
+    const message = (error as Error).message;
+    // 必须先脱敏再截断，否则被切断的 JWT 无法识别。
+    expect(message).toContain("HTTP 401: expired [REDACTED_JWT] xxx");
+    expect(message.length).toBeLessThan(500);
+  });
+
   it("enforces maxBytes even without a content-length header", async () => {
     const { fetch } = createFakeFetch(() => new Response("0123456789"));
     await expect(

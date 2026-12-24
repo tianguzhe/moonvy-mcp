@@ -16,7 +16,7 @@ export const designUrlSchema = z
   .min(1)
   .describe(
     "Moonvy URL such as https://moonvy.com/project/<projectId>/<dirId>/<fileId>. " +
-      "A project or directory URL works for moonvy_list_pages only.",
+      "A project or directory URL only works for moonvy_list_pages, moonvy_audit_project, moonvy_get_folder_layers and moonvy_sync_project.",
   );
 
 export const frameIdSchema = z
@@ -63,7 +63,7 @@ export const maxCharsSchema = z
   .max(RESPONSE_CHARS.max)
   .default(RESPONSE_CHARS.default)
   .describe(
-    `Maximum response size in characters (default ${RESPONSE_CHARS.default}). When reached, the deepest layers are left out first and truncatedBy is "maxChars"; read those layers with nodeId instead of raising it.`,
+    `Maximum response size in characters (default ${RESPONSE_CHARS.default}). When reached, the deepest layers are left out first and truncatedBy is "maxChars"; read those layers with nodeId instead of raising it. Long lists may be shortened too: omittedItems counts the entries left out of each.`,
   );
 
 export const workspaceDirSchema = z
@@ -121,7 +121,7 @@ export const maxApiPagesSchema = z
 
 export const implementationImageSchema = z
   .string()
-  .min(100)
+  .min(1)
   .describe(
     "Implementation screenshot as an absolute local image path, data URL or base64 string.",
   );

@@ -191,6 +191,24 @@ describe("downloadAsset", () => {
     expect(await readdir(dir)).toContain("_evil_name.svg");
   });
 
+  it("keeps dots in names that are not file extensions", async () => {
+    const download = async (name: string, filename?: string) =>
+      (
+        await downloadAsset(
+          {
+            node: { name, files: { file: { url: "https://fs.moonvy.com/icon.svg" } } },
+            genome: {},
+          },
+          "file-uuid",
+          { filename, outputDir: dir },
+          { reader, fetchImpl: fetcher.fetch },
+        )
+      ).filename;
+    expect(await download("icon v1.5 返回")).toBe("icon_v1.5_返回.svg");
+    expect(await download("layer", "run.exe")).toBe("run.exe.svg");
+    expect(await download("layer", "kept.svg")).toBe("kept.svg");
+  });
+
   it("requires an absolute output directory", async () => {
     await expect(
       downloadAsset(design, "1:1", { outputDir: "assets" }, { reader, fetchImpl: fetcher.fetch }),

@@ -33,8 +33,8 @@ const maxTotalNodesSchema = z
     `Maximum layers returned across the folder (default ${FOLDER_READ_LIMITS.defaultMaxTotalNodes}).`,
   );
 
-/** 每个文件条目中 `nodeCount`、`truncated`、`layers` 等固定字段的长度。 */
-const ENTRY_OVERHEAD_CHARS = 60;
+/** 每个文件条目中 `nodeCount`、`truncated`、`truncatedBy`、`layers` 等固定字段的长度，按最长的 `truncatedBy` 预留。 */
+const ENTRY_OVERHEAD_CHARS = 85;
 /** 汇总字段的长度，含来源链接。 */
 const SUMMARY_CHARS = 600;
 
@@ -183,12 +183,16 @@ export const registerFolderTools: ToolModule = (server, context) => {
         const truncated =
           listing.truncated || budgetExhausted || results.some((result) => result.truncated);
 
+        // 因额度用完而未读取的文件；本身没有图层的设计稿仍算读取成功。
+        const skipped = results.filter((result) => result.truncated && result.nodeCount === 0);
+        const failed = results.filter((result) => result.error !== undefined);
+
         return {
           source: context.client.parseUrl(url),
           files: results,
           totalFiles: files.length,
-          succeeded: results.filter((result) => !result.error).length,
-          failed: results.filter((result) => Boolean(result.error)).length,
+          succeeded: results.length - failed.length - skipped.length,
+          failed: failed.length,
           totalNodes,
           truncated,
           apiPages: listing.apiPages,
@@ -196,7 +200,7 @@ export const registerFolderTools: ToolModule = (server, context) => {
           maxChars,
           maxTotalNodes,
           loadedFiles: results.filter((result) => result.layers && result.layers.length > 0).length,
-          skippedFiles: results.filter((result) => result.layers?.length === 0).length,
+          skippedFiles: skipped.length,
           truncatedFiles: results.filter((result) => result.truncated).length,
           budgetExhaustedBy,
           durationMs: Date.now() - startedAt,

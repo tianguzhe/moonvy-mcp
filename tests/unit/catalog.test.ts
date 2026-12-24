@@ -78,6 +78,17 @@ describe("catalog", () => {
     expect(await readFile(join(dir, ".moonvy-mcp", "aliases.json"), "utf8")).toContain("a.vue");
   });
 
+  it("reports a damaged aliases.json instead of ignoring it", async () => {
+    await syncCatalog(dir, "https://moonvy.com/project/p1", nodes);
+    const path = join(dir, ".moonvy-mcp", "aliases.json");
+    for (const raw of ['{"a.vue":"首页",}', "[]"]) {
+      await writeFile(path, raw);
+      await expect(searchCatalog(dir, "首页")).rejects.toMatchObject({ code: "DECODE_ERROR" });
+    }
+    await rm(path);
+    expect(await searchCatalog(dir, "首页")).toHaveLength(1);
+  });
+
   it("searches IDs and URLs and accepts aliases that target multiple designs", async () => {
     await syncCatalog(dir, "https://moonvy.com/project/p1?tracking=1", nodes);
     await writeFile(
@@ -139,6 +150,28 @@ describe("catalog", () => {
 
       const complete = await syncCatalog(dir, PROJECT, [login]);
       expect(complete).toMatchObject({ count: 1, retained: 0 });
+    });
+
+    it("only replaces the scanned directory when syncing part of a project", async () => {
+      await syncWithAlias();
+      const other = { ...home, id: "f9", parentId: "sub", url: `${PROJECT}/sub/f9` };
+      const synced = await syncCatalog(dir, `${PROJECT}/d2`, [
+        { ...home, id: "sub", type: "dir", parentId: "d2" },
+        other,
+      ]);
+      expect(synced).toMatchObject({ count: 3, retained: 2 });
+      // 同名但位于其他目录，不是重新上传，别名不能转移。
+      expect(await readDesigns()).toMatchObject([
+        { id: "f9", aliases: [] },
+        { id: "f1", aliases: ["home"], tags: ["core"] },
+        { id: "f2" },
+      ]);
+
+      // 已扫描的目录中消失的设计稿仍会移除。
+      const removed = await syncCatalog(dir, `${PROJECT}/d2`, [
+        { ...home, id: "sub", type: "dir", parentId: "d2" },
+      ]);
+      expect(removed).toMatchObject({ count: 2, retained: 2 });
     });
 
     it.each(["{broken", '{"designs":{}}'])(

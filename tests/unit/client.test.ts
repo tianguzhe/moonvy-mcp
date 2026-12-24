@@ -151,6 +151,30 @@ describe("getDesignData", () => {
     expect(requests.filter((r) => r.url === GENOME_URL)).toHaveLength(2);
   });
 
+  it("does not cache a load that was in flight when the cache was cleared", async () => {
+    let name = "old";
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { fetch } = createFakeFetch(async (request) => {
+      if (request.url !== GENOME_URL) return jsonResponse({ data: { node: fileNode } });
+      const body = { pages: [{ id: "1:1", name }] };
+      if (name === "old") await gate;
+      return jsonResponse(body);
+    });
+    const client = createMoonvyClient(deps(fetch));
+    const stale = client.getDesignData(FILE_URL);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    name = "new";
+    client.clearCache();
+    release();
+    await stale;
+    expect((await client.getDesignData(FILE_URL)).genome).toMatchObject({
+      pages: [{ name: "new" }],
+    });
+  });
+
   it("rejects project roots and folders without a genome", async () => {
     const { fetch } = moonvyFetch();
     const client = createMoonvyClient(deps(fetch));
@@ -264,6 +288,19 @@ describe("listProjectNodes", () => {
     );
     expect(listing.nodes).toHaveLength(2);
     expect(listing.truncated).toBe(true);
+  });
+
+  it("reports truncation when the last page holds more items than the limit", async () => {
+    const { fetch } = createFakeFetch(() =>
+      jsonResponse({
+        list: ["a", "b", "c"].map((id) => item(id, "file", null)),
+        hasMore: false,
+      }),
+    );
+    const list = (limit: number) =>
+      createMoonvyClient(deps(fetch)).listProjectNodes("https://moonvy.com/project/p", { limit });
+    expect(await list(2)).toMatchObject({ truncated: true, nodes: [{ id: "a" }, { id: "b" }] });
+    expect((await list(3)).truncated).toBe(false);
   });
 
   it("stops after maxApiPages", async () => {

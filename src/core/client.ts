@@ -302,6 +302,11 @@ export const createMoonvyClient = ({
         for (const item of items) {
           const node = normalizeListItem(item, ids, scopeId);
           if (!node) continue;
+          // 必须在丢弃时标记：调用方会把完整列表中缺少的设计稿视为已删除。
+          if (nodes.length >= limit && !seen.has(node.id)) {
+            hitLimit = true;
+            break;
+          }
           if (CONTAINER_TYPES.has(node.type.toLowerCase()) && !queued.has(node.id)) {
             queued.add(node.id);
             queue.push(node.id);
@@ -310,7 +315,6 @@ export const createMoonvyClient = ({
             seen.add(node.id);
             nodes.push(node);
           }
-          if (nodes.length >= limit) break;
         }
         if (!hasMorePages(response, pageIndex, items.length)) break;
         if (nodes.length >= limit || apiPages >= maxApiPages) hitLimit = true;
@@ -356,7 +360,8 @@ export const createMoonvyClient = ({
       listingInflight.set(cacheKey, load);
       try {
         const listing = await load;
-        listingCache.set(cacheKey, listing);
+        // 加载期间缓存被清空时，这份结果可能已经过期，不能写回。
+        if (listingInflight.get(cacheKey) === load) listingCache.set(cacheKey, listing);
         return listing;
       } finally {
         if (listingInflight.get(cacheKey) === load) listingInflight.delete(cacheKey);
@@ -405,13 +410,14 @@ export const createMoonvyClient = ({
             "The selected Moonvy node has no genome file. It may be a folder instead of a design file.",
           );
         }
-        const design = { ids, node, genome: await fetchGenome(genomeUrl) };
-        designCache.set(cacheKey, design);
-        return design;
+        return { ids, node, genome: await fetchGenome(genomeUrl) };
       })();
       designInflight.set(cacheKey, load);
       try {
-        return await load;
+        const design = await load;
+        // 同目录列表：清空缓存之前发起的加载不能写回。
+        if (designInflight.get(cacheKey) === load) designCache.set(cacheKey, design);
+        return design;
       } finally {
         if (designInflight.get(cacheKey) === load) designInflight.delete(cacheKey);
       }

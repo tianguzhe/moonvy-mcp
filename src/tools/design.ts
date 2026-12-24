@@ -15,7 +15,7 @@ import type { DesignData } from "../types/moonvy";
 import type { DesignMeta, Platform } from "../types/style";
 import { roundTo } from "../utils/number";
 import { redactSecrets } from "../utils/redact";
-import { renderWithinBudget, takeWithinBudget } from "./budget";
+import { renderWithinBudget, takeWithinBudget, trimLists } from "./budget";
 import { loadDesign } from "./load";
 import { fail, ok, textTool, tool } from "./response";
 import {
@@ -392,15 +392,25 @@ export const registerDesignTools: ToolModule = (server, context) => {
           spacingCounts: _spacing,
           ...tokens
         } = reader.extractTokens({ frameId, nodeId });
+        const notes = includeNotes ? notesFor(platform ?? context.defaultPlatform) : [];
+        // 图层树只能裁剪自身；列表不设限会挤掉全部图层并突破 `maxChars`。
+        const listBudget = Math.max((maxChars - JSON.stringify(notes).length) / 2, maxChars / 4);
+        const { value: lists, omitted } = trimLists(
+          {
+            design: reader.extractDesignMeta(design.node),
+            tokens,
+            ...(missingImages.length > 0 ? { missingImages } : {}),
+          },
+          listBudget,
+        );
         return renderTree(
           reader,
           { frameId, nodeId, withStyle: true, maxDepth, maxNodes, includeHidden },
           { detail, format, maxChars, workspaceDir },
           {
             source: design.ids,
-            design: reader.extractDesignMeta(design.node),
-            tokens,
-            ...(missingImages.length > 0 ? { missingImages } : {}),
+            ...lists,
+            ...(Object.keys(omitted).length > 0 ? { omittedItems: omitted } : {}),
             ...(missingImagesFile
               ? {
                   missingImagesFile: {
@@ -410,9 +420,7 @@ export const registerDesignTools: ToolModule = (server, context) => {
                   },
                 }
               : {}),
-            ...(includeNotes
-              ? { implementationNotes: notesFor(platform ?? context.defaultPlatform) }
-              : {}),
+            ...(includeNotes ? { implementationNotes: notes } : {}),
           },
         );
       },

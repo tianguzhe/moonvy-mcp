@@ -1,4 +1,5 @@
 import type { LayerTree } from "../types/style";
+import { isRecord } from "../utils/record";
 
 /** 重建图层树的次数上限；按比例估算通常两三次即可收敛。 */
 const MAX_ATTEMPTS = 8;
@@ -44,4 +45,59 @@ export const takeWithinBudget = <T>(
     chars += size;
   }
   return { items: taken, chars };
+};
+
+/**
+ * 缩短对象中过长的数组，使序列化后不超过预算；较短的数组优先完整保留，余量让给较长的。
+ * 只处理对象各级属性上的数组，不进入数组元素；`omitted` 以属性路径为键，值为省略的条数。
+ */
+export const trimLists = <T extends object>(
+  value: T,
+  maxChars: number,
+): { value: T; omitted: Record<string, number> } => {
+  const omitted: Record<string, number> = {};
+  const total = JSON.stringify(value).length;
+  if (total <= maxChars) return { value, omitted };
+
+  const lists: { path: string; items: unknown[]; size: number }[] = [];
+  const collect = (source: object, prefix: string): void => {
+    for (const [key, child] of Object.entries(source)) {
+      const path = `${prefix}${key}`;
+      if (Array.isArray(child)) {
+        lists.push({ path, items: child, size: JSON.stringify(child).length });
+      } else if (isRecord(child)) collect(child, `${path}.`);
+    }
+  };
+  collect(value, "");
+
+  let remaining = maxChars - (total - lists.reduce((sum, { size }) => sum + size, 0));
+  const kept = new Map<string, unknown[]>();
+  lists
+    .toSorted((a, b) => a.size - b.size)
+    .forEach(({ path, items, size }, index) => {
+      const share = remaining / (lists.length - index);
+      if (size <= share) {
+        remaining -= size;
+        return;
+      }
+      let used = 2;
+      let count = 0;
+      for (const item of items) {
+        used += JSON.stringify(item).length + 1;
+        if (used > share) break;
+        count += 1;
+      }
+      kept.set(path, items.slice(0, count));
+      remaining -= JSON.stringify(items.slice(0, count)).length;
+      if (count < items.length) omitted[path] = items.length - count;
+    });
+
+  const rebuild = (source: object, prefix: string): object =>
+    Object.fromEntries(
+      Object.entries(source).map(([key, child]) => {
+        const path = `${prefix}${key}`;
+        return [key, kept.get(path) ?? (isRecord(child) ? rebuild(child, `${path}.`) : child)];
+      }),
+    );
+  return { value: rebuild(value, "") as T, omitted };
 };

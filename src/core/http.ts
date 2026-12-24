@@ -26,6 +26,8 @@ export interface BytesResponse {
 
 /** 错误消息中保留的响应体长度上限。 */
 const ERROR_SNIPPET_LENGTH = 400;
+/** 为生成片段最多读取的字节数；多读一些，保证片段内的令牌完整，能被脱敏识别。 */
+const ERROR_BODY_BYTES = 8_192;
 
 /** 下载 URL 白名单：仅 https 且 *.moonvy.com，拒私网/回环字面量。 */
 export const assertAllowedDownloadUrl = (value: string): URL => {
@@ -109,6 +111,26 @@ const readBody = async (
     offset += chunk.byteLength;
   }
   return bytes;
+};
+
+/** 读取错误响应的开头部分，脱敏后再截断；读取失败时返回空字符串，不掩盖原始状态码。 */
+const readErrorSnippet = async (response: Response): Promise<string> => {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    for (let total = 0; total < ERROR_BODY_BYTES;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      text += decoder.decode(value, { stream: true });
+    }
+    await reader.cancel();
+  } catch {
+    // 片段仅用于辅助定位，保留已读到的部分。
+  }
+  return redactSecrets(text).trim().slice(0, ERROR_SNIPPET_LENGTH);
 };
 
 /** 限流与网关类错误通常很快恢复，其余状态码重试没有意义。 */
@@ -198,12 +220,7 @@ const send = async (
 
   if (!response.ok) {
     // 附带脱敏后的响应片段，便于定位问题。
-    const raw =
-      (await readBody(response, ERROR_SNIPPET_LENGTH, init.label).catch(() => null)) ??
-      new Uint8Array();
-    const snippet = redactSecrets(new TextDecoder().decode(raw))
-      .trim()
-      .slice(0, ERROR_SNIPPET_LENGTH);
+    const snippet = await readErrorSnippet(response);
     throw new MoonvyError(
       "HTTP_ERROR",
       `${init.label} returned HTTP ${response.status}${snippet ? `: ${snippet}` : ""}.`,

@@ -288,7 +288,8 @@ export const fetchAsset = async (
     assetInflight?.set(url, load);
     try {
       const response = await load;
-      assetCache?.set(url, response);
+      // 下载期间缓存被清空时不写回。
+      if (!assetInflight || assetInflight.get(url) === load) assetCache?.set(url, response);
       return response;
     } finally {
       if (assetInflight?.get(url) === load) assetInflight.delete(url);
@@ -333,9 +334,8 @@ export const downloadAsset = async (
   if (extension && !ALLOWED_EXT.has(extension.toLowerCase())) extension = "";
   let filename = sanitizeFilename(options.filename ?? asset.name);
   const givenExt = extname(filename).toLowerCase();
-  if (givenExt && !ALLOWED_EXT.has(givenExt))
-    filename = filename.slice(0, -givenExt.length) + (extension || ".bin");
-  else if (!givenExt) filename += extension;
+  // 图层名中的点未必是扩展名（如「icon v1.5」），因此追加而不是替换；最终扩展名仍在白名单内。
+  if (!ALLOWED_EXT.has(givenExt)) filename += extension || (givenExt ? ".bin" : "");
 
   await mkdir(outputDir, { recursive: true });
   // 不覆盖已有文件：重名自动加后缀。

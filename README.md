@@ -69,7 +69,7 @@ tool_timeout_sec = 180
 | `moonvy_export_slices`         | 批量导出 png/jpeg/webp/avif/jxl/svg/pdf × 1/2/3x，不覆盖、逐项容错                     |
 | `moonvy_download_asset`        | 下载切图/快照/图片填充/整文件，不覆盖、扩展名白名单                                    |
 | `moonvy_get_screenshot`        | 返回图层快照或整稿预览图，供模型直接查看                                               |
-| `moonvy_compare_screenshot`    | 将本地实现截图与 Moonvy 渲染预览做整体像素相似度初筛                                   |
+| `moonvy_compare_screenshot`    | 将本地实现截图与 Moonvy 渲染预览做像素对比，列出差异最大的区域                         |
 | `moonvy_sync_project`          | 同步项目索引到 `<workspace>/.moonvy-mcp/catalog.json`                                  |
 | `moonvy_search_designs`        | 按名字/别名/标签搜索引（离线）                                                         |
 | `moonvy_get_tree_by_name`      | 按名字取样式树；重名返回 ambiguous 候选                                                |
@@ -80,7 +80,7 @@ tool_timeout_sec = 180
 
 ## 推荐工作流
 
-1. 首次：`moonvy_sync_project`（projectUrl + 前端项目绝对路径 workspaceDir），生成 `.moonvy-mcp/catalog.json`；在 `aliases.json` 维护代码文件→设计稿名映射，如 `{"pages/index/index.vue": "首页"}`，也支持一个别名映射到多个设计稿。
+1. 首次：`moonvy_sync_project`（projectUrl + 前端项目绝对路径 workspaceDir），生成 `.moonvy-mcp/catalog.json`（传目录链接时只更新该目录）；在 `aliases.json` 维护代码文件→设计稿名映射，如 `{"pages/index/index.vue": "首页"}`，也支持一个别名映射到多个设计稿。
 2. 开发时：`moonvy_search_designs` / `moonvy_get_tree_by_name` 按名字、ID、URL、别名或标签取稿，不用贴 UUID 链接。
 3. 还原，先整体后局部：
    - 先用 `moonvy_get_design` 看图层名大纲和整图，选出要实现的区块；目录链接先用 `moonvy_list_pages` 按名字选稿。
@@ -97,7 +97,7 @@ tool_timeout_sec = 180
 
 ## 响应体积
 
-- 图层类工具默认最多返回 45000 字符（`maxChars`），避免客户端把结果转存为文件。超出时先舍弃深层图层并标注 `truncatedBy: "maxChars"`，用 `nodeId` 继续读取即可。
+- 图层类工具默认最多返回 45000 字符（`maxChars`），避免客户端把结果转存为文件。超出时先舍弃深层图层并标注 `truncatedBy: "maxChars"`，用 `nodeId` 继续读取即可。缺图、token 等列表过长时也会缩短，省略的条数见 `omittedItems`；`moonvy_audit_project` 同样受此限制。`implementationNotes` 不会被裁剪，`maxChars` 设得很小时请同时传 `includeNotes: false`。
 - `format: "tree"` 每个图层一行，省略自动生成的图层名，完全相同的子树只展开一次（`sameAs`），图层 ID 缩短为前 8 位左右（各工具都能识别），适合模型阅读；默认仍为 `json`，便于程序解析。
 - `implementationNotes` 内容固定，同一会话读过一次后可传 `includeNotes: false`。
 
