@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
 
 import type { MoonvyConfig } from "./config";
@@ -10,6 +11,16 @@ export interface WebDashboardOptions {
   port?: number;
   host?: string;
 }
+
+/** 在默认系统浏览器打开本地控制台。失败时静默，不影响 MCP 服务。 */
+export const openWebDashboard = (url: string): void => {
+  const command =
+    process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
+  const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
+  const child = spawn(command, args, { detached: true, stdio: "ignore" });
+  child.once("error", () => undefined);
+  child.unref();
+};
 
 const DASHBOARD_HTML = `<!doctype html>
 <html lang="zh-CN">

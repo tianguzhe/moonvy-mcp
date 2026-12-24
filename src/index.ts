@@ -6,7 +6,7 @@ import { SERVER_NAME, SERVER_VERSION } from "./constants";
 import { runStdioServerWithRuntime } from "./server";
 import { loadDotEnv } from "./utils/env";
 import { createLogger } from "./utils/logger";
-import { startWebDashboard } from "./web";
+import { openWebDashboard, startWebDashboard } from "./web";
 
 const HELP = `
 ${SERVER_NAME} ${SERVER_VERSION}
@@ -15,6 +15,7 @@ MCP server (stdio) for reading Moonvy designs and exporting slices.
 Usage:
   moonvy-mcp-final             Start the server on stdio
   moonvy-mcp-final --web      Start stdio and a local web dashboard
+  moonvy-mcp-final --web --no-open  Start the dashboard without opening a browser
   moonvy-mcp-final --version   Print the version
   moonvy-mcp-final --help      Show this help
 
@@ -32,6 +33,7 @@ Configuration (environment variables only; set MOONVY_ENV_FILE to explicitly loa
   MOONVY_DEBUG                 Set to 1 to write debug logs to stderr
   --web                        Open the local dashboard at http://127.0.0.1:8787
   --web-port <port>            Dashboard port (default 8787)
+  --no-open                    Do not open the dashboard in the default browser
 `;
 
 const DEFAULT_WEB_PORT = 8787;
@@ -52,6 +54,7 @@ const main = async (): Promise<void> => {
       version: { type: "boolean", short: "v", default: false },
       web: { type: "boolean", default: false },
       "web-port": { type: "string" },
+      "no-open": { type: "boolean", default: false },
     },
   });
   if (values.help) {
@@ -79,7 +82,9 @@ const main = async (): Promise<void> => {
     ? await startWebDashboard({ client: runtime.client, config, port: webPort })
     : null;
   if (dashboard) {
-    logger.info("web dashboard listening", { url: `http://127.0.0.1:${webPort}` });
+    const url = `http://127.0.0.1:${webPort}`;
+    logger.info("web dashboard listening", { url });
+    if (!values["no-open"]) openWebDashboard(url);
   }
   const shutdown = async (): Promise<void> => {
     dashboard?.close();
