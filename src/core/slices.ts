@@ -2,7 +2,7 @@ import { readdir, readFile, realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
-import sharp, { type OutputInfo } from "sharp";
+import type { OutputInfo } from "sharp";
 
 import { RESERVED_FILENAME_RE, SLICE_SCALES } from "../constants";
 import { isMoonvyError, MoonvyError } from "../errors";
@@ -13,6 +13,7 @@ import { toSafeStem } from "../utils/filename";
 import { ensureDirectory, resolveOutputDir, writeFileExclusive } from "../utils/fs";
 import { toFiniteNumber } from "../utils/number";
 import { asRecord, childrenOf, getString, stringify } from "../utils/record";
+import { loadSharp } from "../utils/sharp";
 import { assetUrl, fetchAsset, type AssetCache } from "./assets";
 import { getRect } from "./genome/layout";
 import type { GenomeReader } from "./genome/reader";
@@ -344,6 +345,7 @@ const fetchSource = async (
   assetCache?: AssetCache,
   assetInflight?: Map<string, Promise<BytesResponse>>,
 ): Promise<SourceImage> => {
+  const sharp = await loadSharp();
   const response = await fetchAsset(
     assetUrl(design.node, design.genome, source.hash),
     fetchImpl,
@@ -404,6 +406,7 @@ const render = async (
 ): Promise<RenderedImage> => {
   if (format === "svg") return { data: image.data, width: image.width, height: image.height };
 
+  const sharp = await loadSharp();
   const factor = scale / (source.ratio ?? 1);
   const width = Math.max(1, Math.round(image.width * factor));
   const height = Math.max(1, Math.round(image.height * factor));
@@ -497,6 +500,8 @@ export const exportSlices = async (
   deps: SliceDependencies,
 ): Promise<ExportSlicesResult> => {
   const outputDir = resolveOutputDir(options.outputDir);
+  // 先确认能处理图片，否则每个切图都会各报一次同样的错误。
+  await loadSharp();
   const formats = options.formats ?? ["png"];
   const platform = options.platform ?? "web";
   const scales = options.scales ?? DEFAULT_SCALES[platform];

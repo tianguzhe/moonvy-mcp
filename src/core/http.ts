@@ -249,6 +249,9 @@ const send = async (
   };
 };
 
+const TOKEN_REJECTED =
+  "Moonvy rejected the token, which has probably expired. Tell the user to: 1) open a design on moonvy.com while logged in and run copy(window.app?.api?.$options?.token) in the browser console; 2) set it as MOONVY_TOKEN in the env of this MCP server; 3) restart the MCP server. If a new token is rejected too, also set MOONVY_CLIENT_ID to window.app?.api?.$options?.clientId.";
+
 /** 携带令牌发起 JSON 请求。抛出 `API_ERROR`、`DECODE_ERROR`。 */
 export const postJson = async (
   url: string,
@@ -281,10 +284,17 @@ export const postJson = async (
     );
     bytes = response.bytes;
   } catch (error) {
-    if (error instanceof MoonvyError && error.code === "HTTP_ERROR" && error.status !== undefined) {
-      throw new MoonvyError("API_ERROR", error.message, { status: error.status, cause: error });
+    if (!(error instanceof MoonvyError) || error.code !== "HTTP_ERROR") throw error;
+    const { message, status } = error;
+    if (status === undefined) {
+      throw new MoonvyError(
+        "HTTP_ERROR",
+        `${message} Check the network or proxy and try again; this is not a token problem.`,
+        { cause: error },
+      );
     }
-    throw error;
+    const hint = status === 401 ? ` ${TOKEN_REJECTED}` : "";
+    throw new MoonvyError("API_ERROR", `${message}${hint}`, { status, cause: error });
   }
 
   try {

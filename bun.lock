@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "moonvy-mcp-final",
+      "name": "@tianguzhe/moonvy-mcp",
       "dependencies": {
         "@jsquash/jxl": "^1.3.0",
         "@modelcontextprotocol/sdk": "^1.32.3",

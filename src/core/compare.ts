@@ -1,13 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 
-import sharp from "sharp";
-
 import { STATUS_BAR_RE } from "../constants";
 import { MoonvyError } from "../errors";
 import type { DesignData, GenomeNode } from "../types/moonvy";
 import type { Rect } from "../types/style";
 import { roundTo } from "../utils/number";
+import { loadSharp } from "../utils/sharp";
 import type { AssetDependencies } from "./assets";
 import { getRect } from "./genome/layout";
 import type { GenomeReader } from "./genome/reader";
@@ -95,18 +94,21 @@ const readImplementation = async (value: string): Promise<Buffer> => {
 };
 
 const sizeOf = async (bytes: Buffer): Promise<{ width: number; height: number }> => {
+  const sharp = await loadSharp();
   const { width, height } = await sharp(bytes).metadata();
   return { width, height };
 };
 
 /** 等比缩放到指定宽度并从顶部裁剪；透明区域铺白底，与月维预览的处理一致。 */
-const pixels = (bytes: Buffer, width: number, height: number): Promise<Buffer> =>
-  sharp(bytes)
+const pixels = async (bytes: Buffer, width: number, height: number): Promise<Buffer> => {
+  const sharp = await loadSharp();
+  return sharp(bytes)
     .resize(width, height, { fit: "cover", position: "top" })
     .flatten({ background: "#ffffff" })
     .toColourspace("srgb")
     .raw()
     .toBuffer();
+};
 
 interface Located {
   nodeId: string;
@@ -362,6 +364,7 @@ const renderDiff = async (
     }
   }
   if (crops.length === 0) return null;
+  const sharp = await loadSharp();
   const raw = { raw: { width, height, channels: CHANNELS } } as const;
   const cells = crops.flatMap((crop, row) =>
     [expected, actual].map(async (image, column) => ({

@@ -70,9 +70,7 @@ describe("createLogger", () => {
   it("writes info output even when debug is disabled", () => {
     const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     createLogger(false).info("ready", { url: "http://127.0.0.1:8787" });
-    expect(write).toHaveBeenCalledWith(
-      '[moonvy-mcp-final] info ready {"url":"http://127.0.0.1:8787"}\n',
-    );
+    expect(write).toHaveBeenCalledWith('[moonvy-mcp] info ready {"url":"http://127.0.0.1:8787"}\n');
     write.mockRestore();
   });
 
@@ -84,9 +82,7 @@ describe("createLogger", () => {
 
       createLogger(true).debug("visible", { a: 1 });
       expect(write).toHaveBeenCalledTimes(1);
-      expect(String(write.mock.calls[0]?.[0])).toMatch(
-        /\[moonvy-mcp-final\] debug visible {"a":1}/,
-      );
+      expect(String(write.mock.calls[0]?.[0])).toMatch(/\[moonvy-mcp\] debug visible {"a":1}/);
 
       createLogger(false).error("failed", new Error("reason"));
       createLogger(false).error("failed-without-reason");

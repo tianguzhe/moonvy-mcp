@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 
-import sharp from "sharp";
-
+import { loadSharp } from "../utils/sharp";
 import { decodeImage, fingerprintOf, looksSame } from "./fingerprint";
 import type { DesignReview, ReviewBox, ReviewItem } from "./review";
 import { KINDS } from "./reviewPage";
@@ -60,6 +59,7 @@ interface Look {
 }
 
 const cropLook = async ({ image, box }: Look, width: number): Promise<Buffer> => {
+  const sharp = await loadSharp();
   const source = decodeImage(image);
   const size = await sharp(source).metadata();
   const x = (box.left / 100) * size.width;
@@ -93,6 +93,7 @@ const cropLook = async ({ image, box }: Look, width: number): Promise<Buffer> =>
 const renderSheet = async (
   cells: readonly { number: number; looks: Look[] }[],
 ): Promise<Buffer> => {
+  const sharp = await loadSharp();
   const layers = await Promise.all(
     cells.map(async ({ number, looks }, index) => {
       const left = (index % COLUMNS) * (CELL.width + CELL.gap);

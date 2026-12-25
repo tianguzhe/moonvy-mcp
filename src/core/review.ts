@@ -2,13 +2,12 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import sharp from "sharp";
-
 import type { DesignData, ProjectNode } from "../types/moonvy";
 import type { FontUsage } from "../types/style";
 import { mapConcurrent, type TaskControl } from "../utils/concurrency";
 import { asRecord, stringify } from "../utils/record";
 import { redactSecrets } from "../utils/redact";
+import { loadSharp } from "../utils/sharp";
 import type { AssetDependencies } from "./assets";
 import type { MoonvyClient } from "./client";
 import { fingerprintOf, looksSame } from "./fingerprint";
@@ -198,6 +197,7 @@ const boxOf = (nodeId: string, reader: GenomeReader): ReviewBox | null => {
 };
 
 const cropBox = async (image: Buffer, box: ReviewBox): Promise<string> => {
+  const sharp = await loadSharp();
   const { width, height } = await sharp(image).metadata();
   const left = Math.min(width - 1, Math.floor((box.left / 100) * width));
   const top = Math.min(height - 1, Math.floor((box.top / 100) * height));
@@ -289,6 +289,7 @@ export const reviewDesign = async (
     add(nodeId, nodeId, { kind: "outline", name, detail: sizeText(width, height) });
   }
 
+  const sharp = await loadSharp();
   const directory = await mkdtemp(join(tmpdir(), "moonvy-review-"));
   try {
     const { files } = await exportSlices(design, { outputDir: directory, scales: [2] }, deps);

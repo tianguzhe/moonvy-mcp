@@ -2,7 +2,7 @@
 // 用法：bun examples/sdk-embed.mjs
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createMcpServer, loadConfig } from "moonvy-mcp-final";
+import { createMcpServer, loadConfig } from "@tianguzhe/moonvy-mcp";
 
 // moonvy_parse_url 无需令牌，但只在 MOONVY_DEBUG=1 时提供。
 const server = createMcpServer({ config: loadConfig({ ...process.env, MOONVY_DEBUG: "1" }) });

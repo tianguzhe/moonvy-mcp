@@ -16,7 +16,9 @@ export type MoonvyErrorCode =
   /** 超出大小或数量上限。 */
   | "LIMIT_EXCEEDED"
   /** 文件写入失败。 */
-  | "IO_ERROR";
+  | "IO_ERROR"
+  /** 图片处理组件 sharp 无法加载。 */
+  | "SHARP_UNAVAILABLE";
 
 export interface MoonvyErrorOptions extends ErrorOptions {
   /** HTTP 状态码。 */

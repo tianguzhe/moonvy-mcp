@@ -9,6 +9,7 @@ import { createAssetCache } from "./core/assets";
 import { createMoonvyClient } from "./core/client";
 import { createGenomeReader } from "./core/genome/reader";
 import { reviewUrl } from "./core/review";
+import { runDoctor } from "./doctor";
 import { runStdioServer } from "./server";
 import { loadDotEnv } from "./utils/env";
 import { createLogger } from "./utils/logger";
@@ -18,11 +19,12 @@ ${SERVER_NAME} ${SERVER_VERSION}
 MCP server (stdio) for reading Moonvy designs and exporting slices.
 
 Usage:
-  moonvy-mcp-final             Start the server on stdio
-  moonvy-mcp-final review <url> [report.html]
+  moonvy-mcp                   Start the server on stdio
+  moonvy-mcp review <url> [report.html]
                                Check a design or folder and write a report for UI designers
-  moonvy-mcp-final --version   Print the version
-  moonvy-mcp-final --help      Show this help
+  moonvy-mcp doctor [url]      Check Node.js, sharp and, with a Moonvy URL, the token
+  moonvy-mcp --version         Print the version
+  moonvy-mcp --help            Show this help
 
 Configuration (environment variables only; set MOONVY_ENV_FILE to explicitly load a file):
   MOONVY_TOKEN                 Moonvy access token (required by design tools)
@@ -85,6 +87,14 @@ const main = async (): Promise<void> => {
   const [command, ...args] = positionals;
   if (command === "review") {
     await runReview(args);
+    return;
+  }
+  if (command === "doctor") {
+    const [url, ...rest] = args;
+    if (rest.length > 0) throw new Error("usage: doctor [url]");
+    const { ok, lines } = await runDoctor({ config: loadConfig(process.env), url });
+    process.stdout.write(`${lines.join("\n")}\n`);
+    if (!ok) process.exitCode = 1;
     return;
   }
   if (command) throw new Error(`unknown command ${command}; see --help`);

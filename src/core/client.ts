@@ -101,8 +101,27 @@ const unwrapNode = (value: unknown): JsonObject => {
   return meaningful ?? candidates.find((candidate) => candidate.id || candidate.nodeId) ?? root;
 };
 
-/** 从各种列表响应结构中取出数组。 */
-const extractItems = (response: unknown): unknown[] => {
+/** 响应结构与预期不符。附上接口自带的说明，HTTP 200 里包着错误时可以看出原因。 */
+const unexpectedResponse = (what: string, response?: unknown): MoonvyError => {
+  const { code, message, msg } = asRecord(response);
+  const detail = [code, message ?? msg].filter(
+    (value) => typeof value === "string" || typeof value === "number",
+  );
+  const said = detail.length > 0 ? ` It said: ${detail.join(" ").slice(0, 200)}.` : "";
+  return new MoonvyError(
+    "DECODE_ERROR",
+    `Moonvy returned ${what} in an unknown format.${said} The Moonvy API may have changed: do not treat this as an empty design or folder. Tell the user to upgrade this MCP server, or to report the problem if it is already the latest version.`,
+  );
+};
+
+/** `{ data: { node: {} } }` 表示节点不存在，格式本身没有变。 */
+const isEmptyNode = (response: JsonObject): boolean => {
+  const { node } = asRecord(response.data);
+  return isRecord(node) && Object.keys(node).length === 0;
+};
+
+/** 从各种列表响应结构中取出数组；没有可识别的列表时返回 null，不能当成空目录。 */
+const extractItems = (response: unknown): unknown[] | null => {
   const root = asRecord(response);
   const data = asRecord(root.data);
   const result = asRecord(root.result);
@@ -122,7 +141,7 @@ const extractItems = (response: unknown): unknown[] => {
     result.items,
     result.records,
   ];
-  return candidates.find(Array.isArray) ?? [];
+  return candidates.find(Array.isArray) ?? null;
 };
 
 /** 判断是否还有下一页。 */
@@ -186,6 +205,10 @@ const revisionOf = (node: JsonObject, genomeUrl: string): string =>
     asRecord(node.meta).fileMD5 ?? null,
     node.versionLastNo ?? null,
   ]);
+
+/** 画板列表是否存在；空白设计稿的列表为空，但仍然存在。 */
+const hasPages = (genome: Genome): boolean =>
+  Array.isArray(genome.pages) || Array.isArray(asRecord(genome.document).children);
 
 /** 解码 genome，依次尝试原文、gzip、deflate。 */
 export const parseGenome = (
@@ -324,11 +347,16 @@ export const createMoonvyClient = ({
 
         const response = await callApi("/anynode/list", body);
         const items = extractItems(response);
+        const listed = (items ?? []).flatMap((item) => normalizeListItem(item, ids, scopeId) ?? []);
+        if (!items || (items.length > 0 && listed.length === 0)) {
+          if (apiPages === 1) throw unexpectedResponse("the project list", response);
+          // Keep what was read, but never as a complete list: callers delete designs missing from it.
+          hitLimit = true;
+          break;
+        }
         if (items.length === 0) break;
 
-        for (const item of items) {
-          const node = normalizeListItem(item, ids, scopeId);
-          if (!node) continue;
+        for (const node of listed) {
           // 必须在丢弃时标记：调用方会把完整列表中缺少的设计稿视为已删除。
           if (nodes.length >= limit && !seen.has(node.id)) {
             hitLimit = true;
@@ -438,6 +466,9 @@ export const createMoonvyClient = ({
         const node = await fetchNodeFull(ids.projectId, nodeId);
         const genomeUrl = genomeUrlOf(node);
         if (!genomeUrl) {
+          if (!node.id && !node.nodeId && !isEmptyNode(node)) {
+            throw unexpectedResponse("the design file", node);
+          }
           throw new MoonvyError(
             "NOT_FOUND",
             "The selected Moonvy node has no genome file. It may be a folder instead of a design file.",
@@ -451,6 +482,7 @@ export const createMoonvyClient = ({
         }
         designTelemetry.recordMiss();
         const genome = await fetchGenome(genomeUrl);
+        if (!hasPages(genome)) throw unexpectedResponse("the design layers");
         // 同目录列表：清空缓存之前发起的加载不能写回。
         if (designInflight.get(cacheKey) === load) genomeCache.set(cacheKey, { revision, genome });
         return { ids, node, genome };

@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -1069,6 +1069,54 @@ describe("asset tools over MCP", () => {
     expect((await readdir(outputDir)).length).toBe(2);
 
     await rm(outputDir, { recursive: true, force: true });
+    await client.close();
+  });
+
+  it("keeps the project index when the API answers with something else", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "moonvy-drift-"));
+    let body: object = { list: [{ id: "f", type: "design", name: "首页" }], hasNext: false };
+    const client = await connect(
+      (request) => (request.url === `${API}/anynode/list` ? jsonResponse(body) : undefined),
+      "t0ken",
+      { MOONVY_CACHE_TTL_MS: "1" },
+    );
+    const sync = () =>
+      client.callTool({
+        name: "moonvy_sync_project",
+        arguments: { projectUrl: "https://moonvy.com/project/p", workspaceDir: workspace },
+      });
+    const catalog = () => readFile(join(workspace, ".moonvy-mcp", "catalog.json"), "utf8");
+    expect((await sync()).isError).toBeUndefined();
+    const before = await catalog();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    body = { code: 401, message: "token expired" };
+    const failed = await sync();
+    expect(failed.isError).toBe(true);
+    expect(text(failed)).toContain("token expired");
+    expect(await catalog()).toBe(before);
+    await rm(workspace, { recursive: true, force: true });
+    await client.close();
+  });
+
+  it("writes reports to an ignored workspace folder unless told otherwise", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "moonvy-workspace-"));
+    const client = await connect();
+    const review = (args: object) =>
+      client.callTool({ name: "moonvy_review_designs", arguments: { url: FILE_URL, ...args } });
+    const folder = join(workspace, ".moonvy-mcp", "review");
+    const { report } = payload<{ report: string }>(await review({ workspaceDir: workspace }));
+    expect(dirname(report)).toBe(folder);
+    expect(await readFile(join(folder, ".gitignore"), "utf8")).toBe("*\n");
+    // 用户改过的忽略规则不能被覆盖。
+    await writeFile(join(folder, ".gitignore"), "custom\n");
+    await review({ workspaceDir: workspace });
+    expect(await readFile(join(folder, ".gitignore"), "utf8")).toBe("custom\n");
+
+    const elsewhere = join(workspace, "out");
+    await review({ workspaceDir: workspace, outputDir: elsewhere });
+    expect(await readdir(elsewhere)).toHaveLength(1);
+    expect(text(await review({}))).toContain("workspaceDir or outputDir");
+    await rm(workspace, { recursive: true, force: true });
     await client.close();
   });
 

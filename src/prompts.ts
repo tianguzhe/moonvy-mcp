@@ -46,13 +46,19 @@ export const registerPrompts = (server: McpServer): void => {
       description: "检查设计稿或整个目录，生成给 UI 的走查报告",
       argsSchema: {
         url: urlSchema.describe("月维设计稿、目录或项目链接"),
-        outputDir: z.string().min(1).describe("保存报告的目录，绝对路径"),
+        outputDir: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("保存报告的目录，绝对路径；默认为当前项目的 .moonvy-mcp/review/"),
       },
     },
     ({ url, outputDir }) =>
       userMessage([
         `请走查这些月维设计稿：${url}`,
-        `报告保存到 ${outputDir}。`,
+        outputDir
+          ? `报告保存到 ${outputDir}。`
+          : "报告保存到当前项目：workspaceDir 传项目根目录，不传 outputDir。",
         "",
         "1. 调用 moonvy_review_designs。",
         "2. 逐格查看返回的编号截图，带 verdicts 再调用一次；拿不准的一律选 ask。",

@@ -1,4 +1,4 @@
-# moonvy-mcp-final
+# moonvy-mcp
 
 月维（Moonvy）设计稿 MCP Server 最终版：让 AI 读取设计稿图层、精确样式、CSS、设计 Token，导出切图，并按名字索引整个项目。
 
@@ -60,6 +60,41 @@ startup_timeout_sec = 120
 tool_timeout_sec = 180
 ```
 
+OpenCode（`opencode.json`，2.x 格式）：
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "moonvy": {
+        "type": "local",
+        "command": [
+          "npx",
+          "-y",
+          "--allow-git=root",
+          "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.1.0"
+        ],
+        "environment": {
+          "MOONVY_TOKEN": "<your-token>",
+          "MOONVY_CLIENT_ID": "<window-client-id>"
+        },
+        "timeout": { "startup": 120000 }
+      }
+    }
+  }
+}
+```
+
+Antigravity（`mcp_config.json`）：与上面的 `mcpServers` JSON 相同。
+
+连不上或读不到设计稿时，可以运行自检，会检查 Node.js 版本、图片组件和 token，并给出处理办法。v2.1.0 还没有这个命令，下个版本发布前请在本仓库构建后运行：
+
+```bash
+MOONVY_TOKEN=<your-token> node dist/index.js doctor <月维链接>
+```
+
+它只验证命令里给的 token，不会读取客户端的配置文件；不带链接时不验证 token。
+
 本地开发（需要 Bun）：`bun install && bun run build && bun run test`。
 
 缓存统计只覆盖同一个 MCP 进程启动以来的内存缓存。设置 `MOONVY_DEBUG=1` 后可调用 `moonvy_cache_stats` 查看命中、未命中、并发去重、错误和延迟。重启服务会清空统计。
@@ -101,7 +136,7 @@ tool_timeout_sec = 180
 | 提示词             | 参数                             | 用途                                 |
 | ------------------ | -------------------------------- | ------------------------------------ |
 | `implement_design` | `url`、`workspaceDir`、`nodeId`? | 分区块还原设计稿，并与设计图对比核对 |
-| `review_design`    | `url`、`outputDir`               | 走查设计稿或目录，生成给 UI 的报告   |
+| `review_design`    | `url`、`outputDir`?              | 走查设计稿或目录，生成给 UI 的报告   |
 | `update_design`    | `url`、`workspaceDir`            | 设计师改稿后，只修改有变化的部分     |
 
 ## 铁律：设计没有的，绝不编造
@@ -139,13 +174,13 @@ tool_timeout_sec = 180
 8. 全量读取：`moonvy_get_folder_layers` 扫描整个文件夹；默认最多返回 2000 个图层，可用 `maxTotalNodes` 调整，并发最多 8。
    返回中的 `loadedFiles`、`skippedFiles`、`truncatedFiles` 和 `budgetExhaustedBy` 可用于判断是否需要提高 `maxChars` 或 `maxTotalNodes`。
 
-业务项目 `.gitignore` 建议：`.moonvy-mcp/cache/`；`snapshots/` 含设计稿文字和样式，团队共用基准时才提交；设计名敏感则整个 `.moonvy-mcp/` 不提交。catalog 只存白名单字段，不存 token/cookie/原始响应。
+`.moonvy-mcp/` 里的 `components.json`、`tokens.json`、`aliases.json` 是团队共用的配置，建议提交；`review/`（走查报告）已自动忽略；`snapshots/` 含设计稿文字和样式，团队共用基准时才提交；设计名敏感则整个目录不提交。删除整个目录会丢失别名、组件映射和改稿基准。catalog 只存白名单字段，不存 token/cookie/原始响应。
 
 ## 给 UI 的走查报告
 
 设计稿从 Sketch 上传到月维后，检查整个目录并生成一个 HTML 文件发给 UI。
 
-在 Codex、Claude Code 等已配置本 MCP 的客户端里，直接说“走查这个目录”并贴上月维链接，AI 会调用 `moonvy_review_designs`，给出报告路径和问题摘要。需要确认的图片和形状会先截图交给 AI 逐项判断，再生成最终报告；AI 判为不用处理的仍列在报告里并附理由，图标漏标和切图问题不能被 AI 取消。命令行运行 `review` 时没有这一步。UI 重新上传后说“再走查一次”即可复查，每次都读取最新稿并生成新文件。大目录可能要一两分钟，Codex 请保留上文的 `tool_timeout_sec = 180`。
+在 Codex、Claude Code 等已配置本 MCP 的客户端里，直接说“走查这个目录”并贴上月维链接，AI 会调用 `moonvy_review_designs`，给出报告路径和问题摘要。报告默认保存在项目的 `.moonvy-mcp/review/`，也可以指定其他目录。需要确认的图片和形状会先截图交给 AI 逐项判断，再生成最终报告；AI 判为不用处理的仍列在报告里并附理由，图标漏标和切图问题不能被 AI 取消。命令行运行 `review` 时没有这一步。UI 重新上传后说“再走查一次”即可复查，每次都读取最新稿并生成新文件。大目录可能要一两分钟，Codex 请保留上文的 `tool_timeout_sec = 180`。
 
 不用 AI 时，也可以运行命令：
 
@@ -228,6 +263,8 @@ UI 双击即可打开，不用安装，也不需要 token。所有设计稿铺�
 - genome 为逆向格式，字段别名防御式读取；月维改版可能需跟进。
 
 ## 鉴权排查
+
+可先用上文的 `doctor` 命令判断是 token、网络还是权限问题。
 
 如果设计工具返回 `401 Unauthorized`，在当前已登录的 Moonvy 页面控制台重新复制令牌：
 

@@ -38,7 +38,7 @@ describe("CLI (dist/index.js)", () => {
     expect(version.stdout.trim()).toBe(pkg.version);
 
     const help = await run(["--help"]);
-    expect(help.stdout).toContain("moonvy-mcp-final");
+    expect(help.stdout).toContain("moonvy-mcp doctor");
     expect(help.stdout).toContain("MOONVY_TOKEN");
     expect(help.stderr).toBe("");
   });
@@ -51,6 +51,34 @@ describe("CLI (dist/index.js)", () => {
     const unknown = await run(["reviw"]);
     expect(unknown.code).toBe(1);
     expect(unknown.stderr).toContain("unknown command reviw");
+  });
+
+  it("starts without sharp, and doctor names it as the problem", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "moonvy-no-sharp-"));
+    try {
+      const hook = join(dir, "block-sharp.cjs");
+      // 模拟原生文件没有装上：任何对 sharp 的加载都失败。
+      await writeFile(
+        hook,
+        `require("node:module").registerHooks({ resolve(name, context, next) {
+          if (name === "sharp") throw new Error("sharp is blocked");
+          return next(name, context);
+        } });`,
+      );
+      const env = {
+        ...process.env,
+        MOONVY_TOKEN: "",
+        NODE_OPTIONS: `--require "${hook.replaceAll("\\", "/")}"`,
+      };
+      const version = await run(["--version"], undefined, env);
+      expect(version).toMatchObject({ code: 0, stderr: "" });
+      const doctor = await run(["doctor"], undefined, env);
+      expect(doctor.code).toBe(1);
+      expect(doctor.stdout).toContain("sharp is blocked");
+      expect(doctor.stdout).toContain("没有设置 MOONVY_TOKEN");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("reports an explicit env file that does not exist", async () => {

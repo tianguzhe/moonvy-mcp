@@ -1,10 +1,9 @@
-import sharp from "sharp";
-
 import { MoonvyError } from "../errors";
 import type { DesignData, GenomeNode } from "../types/moonvy";
 import type { LayerTreeNode, Rect } from "../types/style";
 import { roundTo } from "../utils/number";
 import { stringify } from "../utils/record";
+import { loadSharp } from "../utils/sharp";
 import { fetchAsset, resolveAssetSource, resolveFileAsset, type AssetDependencies } from "./assets";
 import { getRect } from "./genome/layout";
 import type { GenomeReader } from "./genome/reader";
@@ -244,6 +243,7 @@ const cropRegion = async (
   region: Rect,
   maxDimension: number,
 ): Promise<{ image: Buffer; width: number; height: number }> => {
+  const sharp = await loadSharp();
   const source = await sharp(picture).metadata();
   const density = source.width / pageBox.width;
   // 尺寸不符的快照无法换算坐标，裁剪会得到错误的画面。
@@ -296,6 +296,7 @@ export const inspectRegion = async (
     );
   }
 
+  const sharp = await loadSharp();
   const picture = await fetchPagePicture(design, page, deps);
   const { marks, notMarked } = requested
     ? { marks: requested.marks, notMarked: [] }

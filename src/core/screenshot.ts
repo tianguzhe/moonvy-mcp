@@ -1,8 +1,9 @@
-import sharp, { type Sharp } from "sharp";
+import type { Sharp } from "sharp";
 
 import { MoonvyError } from "../errors";
 import type { DesignData } from "../types/moonvy";
 import { asRecord } from "../utils/record";
+import { loadSharp } from "../utils/sharp";
 import { fetchAsset, resolveAssetSource, type AssetDependencies } from "./assets";
 import { getRect, relativeMetrics } from "./genome/layout";
 import type { GenomeReader } from "./genome/reader";
@@ -86,6 +87,7 @@ const render = async (
   deps: AssetDependencies,
   format: "jpeg" | "png",
 ): Promise<Screenshot> => {
+  const sharp = await loadSharp();
   const asset = resolveAssetSource(design, nodeId, { type: "snapshot" }, deps.reader);
   const { bytes } = await fetchAsset(
     asset.url,
@@ -183,6 +185,7 @@ export const getSegmentedScreenshot = async (
     throw new MoonvyError("VALIDATION", `The screenshot only has ${segments} segment(s).`);
   }
   if (!page) return { ...shot, images: [{ y: 0, height: shot.height, data }], segments };
+  const sharp = await loadSharp();
   const count = Math.min(MAX_SEGMENTS, segments - firstSegment + 1);
   const images = await Promise.all(
     Array.from({ length: count }, async (_, index) => {

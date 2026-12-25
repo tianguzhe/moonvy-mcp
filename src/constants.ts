@@ -1,7 +1,7 @@
 import pkg from "../package.json";
 
-/** MCP 握手时上报的服务信息。 */
-export const SERVER_NAME: string = pkg.name;
+/** MCP 握手时上报的服务信息；不用带 scope 的包名，避免客户端用它拼名称时出错。 */
+export const SERVER_NAME = "moonvy-mcp";
 export const SERVER_VERSION: string = pkg.version;
 
 /** 月维网页端 API 地址，可用 `MOONVY_API_BASE` 覆盖。 */

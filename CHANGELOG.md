@@ -1,5 +1,15 @@
 # Changelog
 
+## 未发布
+
+- **包名变更**：包名改为 `@tianguzhe/moonvy-mcp`（尚未发布到 npm，暂时仍从 git 安装），命令名改为 `moonvy-mcp`，握手时的服务名同步改为 `moonvy-mcp`；旧的 git 标签仍可使用
+- 修复月维返回无法识别的内容时（字段改名，或 HTTP 200 里包着错误），`moonvy_sync_project` 仍报成功并清空项目索引；现在直接报错，不改动文件。设计稿和图层数据同样检查，不再当作空设计稿
+- token 失效（401）时说明如何重新获取和设置；网络不通时注明不是 token 的问题
+- 图片组件 sharp 改为用到时才加载，装不上时只影响切图和截图，不再导致服务无法启动
+- 新增 `doctor` 命令：在终端检查 Node.js 版本、sharp 和 token，并给出处理办法
+- `moonvy_review_designs` 可以只传 `workspaceDir`，报告保存到 `.moonvy-mcp/review/` 并自动被 Git 忽略；`outputDir` 改为可选
+- 服务说明要求 AI 在看不出目标平台或设计稿倍率时先问用户
+
 ## 2.1.0 - 2026-12-24
 
 - **行为变更**：`moonvy_parse_url`、`moonvy_cache_stats`、`moonvy_clear_cache` 仅在 `MOONVY_DEBUG=1` 时提供

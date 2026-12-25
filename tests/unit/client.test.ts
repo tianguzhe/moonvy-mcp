@@ -91,6 +91,33 @@ describe("createMoonvyClient", () => {
     });
   });
 
+  it("tells the user how to fix a rejected token, but only for HTTP 401", async () => {
+    const failWith = (status: number) => {
+      const { fetch } = moonvyFetch({
+        [`${API}/anynode/get`]: () => jsonResponse({ message: "denied" }, status),
+      });
+      return createMoonvyClient(deps(fetch)).fetchNodeFull("p", "f");
+    };
+    await expect(failWith(401)).rejects.toMatchObject({
+      code: "API_ERROR",
+      status: 401,
+      message: expect.stringMatching(/denied.*MOONVY_TOKEN.*restart.*MOONVY_CLIENT_ID/s),
+    });
+    await expect(failWith(403)).rejects.toMatchObject({
+      message: expect.not.stringContaining("MOONVY_TOKEN"),
+    });
+  });
+
+  it("does not blame the token when the API cannot be reached", async () => {
+    const { fetch } = createFakeFetch(() => {
+      throw new TypeError("fetch failed");
+    });
+    await expect(createMoonvyClient(deps(fetch)).fetchNodeFull("p", "f")).rejects.toMatchObject({
+      code: "HTTP_ERROR",
+      message: expect.stringMatching(/fetch failed.*network.*not a token problem/s),
+    });
+  });
+
   it("requires both identifiers", async () => {
     const { fetch } = moonvyFetch();
     await expect(createMoonvyClient(deps(fetch)).fetchNodeFull("p", "")).rejects.toMatchObject({
@@ -261,6 +288,27 @@ describe("getDesignData", () => {
     });
   });
 
+  it("reports a changed API instead of returning an empty design", async () => {
+    const load = (node: object, genome: object = sampleGenome) => {
+      const { fetch } = moonvyFetch({
+        [`${API}/anynode/get`]: () => jsonResponse(node),
+        [GENOME_URL]: () => jsonResponse(genome),
+      });
+      return createMoonvyClient(deps(fetch)).getDesignData(FILE_URL);
+    };
+    const drift = { code: "DECODE_ERROR", message: expect.stringContaining("may have changed") };
+    await expect(load({ code: 500, message: "token expired" })).rejects.toMatchObject({
+      code: "DECODE_ERROR",
+      message: expect.stringContaining("token expired"),
+    });
+    await expect(load({ data: { entity: fileNode } })).rejects.toMatchObject(drift);
+    await expect(load({ data: { node: fileNode } }, { artboards: [] })).rejects.toMatchObject(
+      drift,
+    );
+    // 空白设计稿不是接口变更。
+    await expect(load({ data: { node: fileNode } }, { pages: [] })).resolves.toBeDefined();
+  });
+
   it("records request latency and parse errors in cache telemetry", async () => {
     const { fetch } = moonvyFetch();
     const client = createMoonvyClient({ ...deps(fetch), now: () => 1_000 });
@@ -396,6 +444,34 @@ describe("listProjectNodes", () => {
       "https://moonvy.com/project/p",
     );
     expect(listing.nodes.map((node) => node.id)).toEqual(["a"]);
+  });
+
+  it("rejects a first response it does not recognize", async () => {
+    for (const body of [
+      { data: { entries: [item("a", "file", null)] } },
+      { code: 401, message: "token expired" },
+      { list: [{ uid: "a", name: "首页" }] },
+    ]) {
+      const { fetch } = createFakeFetch(() => jsonResponse(body));
+      await expect(
+        createMoonvyClient(deps(fetch)).listProjectNodes("https://moonvy.com/project/p"),
+      ).rejects.toMatchObject({ code: "DECODE_ERROR" });
+    }
+    const { fetch } = createFakeFetch(() => jsonResponse({ data: { list: [] } }));
+    expect(
+      await createMoonvyClient(deps(fetch)).listProjectNodes("https://moonvy.com/project/p"),
+    ).toMatchObject({ nodes: [], truncated: false });
+  });
+
+  it("marks the listing incomplete when a later response is not recognized", async () => {
+    const { fetch } = createFakeFetch((request) =>
+      (request.body as { id?: string }).id === "dir"
+        ? jsonResponse({ data: null })
+        : jsonResponse({ list: [item("dir", "dir", null)], hasMore: false }),
+    );
+    expect(
+      await createMoonvyClient(deps(fetch)).listProjectNodes("https://moonvy.com/project/p"),
+    ).toMatchObject({ nodes: [{ id: "dir" }], truncated: true });
   });
 
   it("caches and deduplicates directory listings briefly", async () => {
