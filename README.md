@@ -1,4 +1,4 @@
-# moonvy-mcp-final
+# moonvy-mcp
 
 月维（Moonvy）设计稿 MCP Server 最终版：让 AI 读取设计稿图层、精确样式、CSS、设计 Token，导出切图，并按名字索引整个项目。
 
@@ -6,15 +6,17 @@
 
 ## 快速开始
 
-需要 Git，以及 Node.js ≥ 20.19 或 Bun ≥ 1.5 其中一个。不用下载代码，下面的配置会直接从 GitHub 运行；升级时改掉 `#v2.1.0` 即可。
+需要 Git，以及 Node.js ≥ 20.19 或 Bun ≥ 1.5 其中一个。不用下载代码，下面的配置会直接从 GitHub 运行；升级时改掉 `#v2.2.0` 即可。
 
 第一次运行要下载依赖，可能要一分钟，请先在终端执行一次，再打开 AI 客户端：
 
 ```bash
-npx -y "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.1.0" --version
+npx -y --allow-git=root "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.2.0" --version
 ```
 
-用 Bun 的话，把配置里的 `command` 换成 `bunx`，`args` 换成 `["moonvy-mcp-final@git+https://github.com/tianguzhe/moonvy-mcp.git#v2.1.0"]`。
+npm 12 起默认禁止从 git 安装，不加 `--allow-git=root` 会报 `EALLOWGIT`；旧版 npm 加上也能正常运行。
+
+用 Bun 的话，把配置里的 `command` 换成 `bunx`，`args` 换成 `["@tianguzhe/moonvy-mcp@git+https://github.com/tianguzhe/moonvy-mcp.git#v2.2.0"]`。
 
 登录月维打开任意设计稿，在浏览器控制台执行并复制 token：
 
@@ -27,7 +29,7 @@ token 等同账号凭据，只放本机 MCP 配置的 env，不要提交到 Git�
 Claude Code：
 
 ```bash
-claude mcp add -s project moonvy --env MOONVY_TOKEN=<your-token> -- npx -y "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.1.0"
+claude mcp add -s project moonvy --env MOONVY_TOKEN=<your-token> -- npx -y --allow-git=root "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.2.0"
 ```
 
 Cursor / Claude Desktop / Cherry Studio（`mcpServers` JSON）：
@@ -37,7 +39,7 @@ Cursor / Claude Desktop / Cherry Studio（`mcpServers` JSON）：
   "mcpServers": {
     "moonvy": {
       "command": "npx",
-      "args": ["-y", "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.1.0"],
+      "args": ["-y", "--allow-git=root", "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.2.0"],
       "env": {
         "MOONVY_TOKEN": "<your-token>",
         "MOONVY_CLIENT_ID": "<window-client-id>"
@@ -52,11 +54,46 @@ Codex（`~/.codex/config.toml`）：
 ```toml
 [mcp_servers.moonvy]
 command = "npx"
-args = ["-y", "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.1.0"]
+args = ["-y", "--allow-git=root", "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.2.0"]
 env = { MOONVY_TOKEN = "<your-token>", MOONVY_CLIENT_ID = "<window-client-id>" }
 startup_timeout_sec = 120
 tool_timeout_sec = 180
 ```
+
+OpenCode（`opencode.json`，2.x 格式）：
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "moonvy": {
+        "type": "local",
+        "command": [
+          "npx",
+          "-y",
+          "--allow-git=root",
+          "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.2.0"
+        ],
+        "environment": {
+          "MOONVY_TOKEN": "<your-token>",
+          "MOONVY_CLIENT_ID": "<window-client-id>"
+        },
+        "timeout": { "startup": 120000 }
+      }
+    }
+  }
+}
+```
+
+Antigravity（`mcp_config.json`）：与上面的 `mcpServers` JSON 相同。
+
+连不上或读不到设计稿时，可以运行自检，会检查 Node.js 版本、图片组件和 token，并给出处理办法：
+
+```bash
+MOONVY_TOKEN=<your-token> npx -y --allow-git=root "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.2.0" doctor <月维链接>
+```
+
+它只验证命令里给的 token，不会读取客户端的配置文件；不带链接时不验证 token。
 
 本地开发（需要 Bun）：`bun install && bun run build && bun run test`。
 
@@ -99,7 +136,7 @@ tool_timeout_sec = 180
 | 提示词             | 参数                             | 用途                                 |
 | ------------------ | -------------------------------- | ------------------------------------ |
 | `implement_design` | `url`、`workspaceDir`、`nodeId`? | 分区块还原设计稿，并与设计图对比核对 |
-| `review_design`    | `url`、`outputDir`               | 走查设计稿或目录，生成给 UI 的报告   |
+| `review_design`    | `url`、`outputDir`?              | 走查设计稿或目录，生成给 UI 的报告   |
 | `update_design`    | `url`、`workspaceDir`            | 设计师改稿后，只修改有变化的部分     |
 
 ## 铁律：设计没有的，绝不编造
@@ -137,18 +174,18 @@ tool_timeout_sec = 180
 8. 全量读取：`moonvy_get_folder_layers` 扫描整个文件夹；默认最多返回 2000 个图层，可用 `maxTotalNodes` 调整，并发最多 8。
    返回中的 `loadedFiles`、`skippedFiles`、`truncatedFiles` 和 `budgetExhaustedBy` 可用于判断是否需要提高 `maxChars` 或 `maxTotalNodes`。
 
-业务项目 `.gitignore` 建议：`.moonvy-mcp/cache/`；`snapshots/` 含设计稿文字和样式，团队共用基准时才提交；设计名敏感则整个 `.moonvy-mcp/` 不提交。catalog 只存白名单字段，不存 token/cookie/原始响应。
+`.moonvy-mcp/` 里的 `components.json`、`tokens.json`、`aliases.json` 是团队共用的配置，建议提交；`review/`（走查报告）已自动忽略；`snapshots/` 含设计稿文字和样式，团队共用基准时才提交；设计名敏感则整个目录不提交。删除整个目录会丢失别名、组件映射和改稿基准。catalog 只存白名单字段，不存 token/cookie/原始响应。
 
 ## 给 UI 的走查报告
 
 设计稿从 Sketch 上传到月维后，检查整个目录并生成一个 HTML 文件发给 UI。
 
-在 Codex、Claude Code 等已配置本 MCP 的客户端里，直接说“走查这个目录”并贴上月维链接，AI 会调用 `moonvy_review_designs`，给出报告路径和问题摘要。需要确认的图片和形状会先截图交给 AI 逐项判断，再生成最终报告；AI 判为不用处理的仍列在报告里并附理由，图标漏标和切图问题不能被 AI 取消。命令行运行 `review` 时没有这一步。UI 重新上传后说“再走查一次”即可复查，每次都读取最新稿并生成新文件。大目录可能要一两分钟，Codex 请保留上文的 `tool_timeout_sec = 180`。
+在 Codex、Claude Code 等已配置本 MCP 的客户端里，直接说“走查这个目录”并贴上月维链接，AI 会调用 `moonvy_review_designs`，给出报告路径和问题摘要。报告默认保存在项目的 `.moonvy-mcp/review/`，也可以指定其他目录。需要确认的图片和形状会先截图交给 AI 逐项判断，再生成最终报告；AI 判为不用处理的仍列在报告里并附理由，图标漏标和切图问题不能被 AI 取消。命令行运行 `review` 时没有这一步。UI 重新上传后说“再走查一次”即可复查，每次都读取最新稿并生成新文件。大目录可能要一两分钟，Codex 请保留上文的 `tool_timeout_sec = 180`。
 
 不用 AI 时，也可以运行命令：
 
 ```bash
-MOONVY_TOKEN=<your-token> npx -y "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.1.0" review <月维目录或设计稿链接> 走查.html
+MOONVY_TOKEN=<your-token> npx -y --allow-git=root "git+https://github.com/tianguzhe/moonvy-mcp.git#v2.2.0" review <月维目录或设计稿链接> 走查.html
 ```
 
 UI 双击即可打开，不用安装，也不需要 token。所有设计稿铺在一块可拖动、缩放的画布上，点“开始走查”会逐处定位问题，标记“已改好”或“不用改”后自动到下一处，最后可以复制处理结果发给开发（标记只保存在当前浏览器）。同一个图标出现在多处时合为一个问题，只需处理一次；画面不完全一致的仍分开列出。图片和形状按名称和尺寸合并，每一处都会列出，可逐个点开核对。颜色含义：红色必须修改（图标没有标切图、切图被裁掉或无法导出），蓝色需要确认（没标切图的图片、轮廓不明确的形状），并汇总用到的字体。像封面、视频画面或页面底图的图片多由后端下发，单独列为“一般不用处理”，不计入待确认；这是按图层名和尺寸推测的，固定图片请起能看出用途的名字，如“默认头像”。一次最多检查 200 个设计稿。
@@ -226,6 +263,8 @@ UI 双击即可打开，不用安装，也不需要 token。所有设计稿铺�
 - genome 为逆向格式，字段别名防御式读取；月维改版可能需跟进。
 
 ## 鉴权排查
+
+可先用上文的 `doctor` 命令判断是 token、网络还是权限问题。
 
 如果设计工具返回 `401 Unauthorized`，在当前已登录的 Moonvy 页面控制台重新复制令牌：
 

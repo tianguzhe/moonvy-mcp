@@ -1,7 +1,7 @@
 {
-  "name": "moonvy-mcp-final",
-  "version": "2.1.0",
-  "description": "Moonvy MCP final: read design layers, styles, tokens, project catalog and export slices. Token via MOONVY_TOKEN env only.",
+  "name": "@tianguzhe/moonvy-mcp",
+  "version": "2.2.0",
+  "description": "Moonvy MCP server: read design layers, styles, tokens, project catalog and export slices. Token via MOONVY_TOKEN env only.",
   "keywords": [
     "design",
     "design-to-code",
@@ -13,8 +13,12 @@
     "slices"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tianguzhe/moonvy-mcp.git"
+  },
   "bin": {
-    "moonvy-mcp-final": "dist/index.js"
+    "moonvy-mcp": "dist/index.js"
   },
   "files": [
     "dist",

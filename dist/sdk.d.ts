@@ -1,7 +1,7 @@
 /** 对外导出的编程接口。 */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-/** MCP 握手时上报的服务信息。 */
-export declare const SERVER_NAME: string;
+/** MCP 握手时上报的服务信息；不用带 scope 的包名，避免客户端用它拼名称时出错。 */
+export declare const SERVER_NAME = "moonvy-mcp";
 export declare const SERVER_VERSION: string;
 /** 切图导出支持的格式。 */
 declare const SLICE_FORMATS: readonly ["png", "jpeg", "webp", "avif", "jxl", "svg", "pdf"];
@@ -525,7 +525,9 @@ type MoonvyErrorCode =
 /** 超出大小或数量上限。 */
 "LIMIT_EXCEEDED" |
 /** 文件写入失败。 */
-"IO_ERROR";
+"IO_ERROR" |
+/** 图片处理组件 sharp 无法加载。 */
+"SHARP_UNAVAILABLE";
 interface MoonvyErrorOptions extends ErrorOptions {
   /** HTTP 状态码。 */
   readonly status?: number;
