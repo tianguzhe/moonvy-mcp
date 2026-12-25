@@ -1,6 +1,6 @@
 {
   "name": "@tianguzhe/moonvy-mcp",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Moonvy MCP server: read design layers, styles, tokens, project catalog and export slices. Token via MOONVY_TOKEN env only.",
   "keywords": [
     "design",
